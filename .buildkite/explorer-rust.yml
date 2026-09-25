@@ -29,6 +29,11 @@ __defs:
   install_zstd: &install_zstd |
     command -v zstd >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq zstd; }
 
+  # install-binaries unpacks the .tar.xz releases it downloads next to
+  # Meilisearch.
+  install_xz: &install_xz |
+    command -v xz >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq xz-utils; }
+
   # Only the parts of ~/.cargo that are expensive to fetch again. registry/src
   # and git/checkouts are left out on purpose: cargo re-creates both from the
   # cache and the git db, so caching them would double the size of the volume
@@ -63,6 +68,11 @@ steps:
       - RUSTFLAGS="-D warnings" cargo build --workspace --all-features
       - cargo test --workspace --all-features
       - cargo test -p radicle-httpd
+      # The radicle-search tests that need a real Meilisearch are ignored by
+      # default. They start the pinned binary themselves, one test at a time.
+      - *install_xz
+      - ./scripts/install-binaries
+      - cargo test -p radicle-search -- --ignored --test-threads=1
 
   - label: "🦀 explorer lint"
     key: explorer-rust-lint
