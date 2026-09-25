@@ -51,22 +51,51 @@ impl<'de> Deserialize<'de> for DocumentKey {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueCounts {
+    pub open: usize,
+    pub closed: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchCounts {
+    pub open: usize,
+    pub draft: usize,
+    pub archived: usize,
+    pub merged: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
+    pub v: u32,
     pub id: DocumentKey,
     pub rid: RepoId,
-    pub name: String,
-    pub description: String,
-    pub default_branch: git::fmt::RefString,
+    /// `None` for a repo without a `xyz.radicle.project` payload, like the
+    /// description and default branch below.
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub default_branch: Option<git::fmt::RefString>,
     pub delegates: doc::Delegates,
     pub seeding_count: u64,
+    pub issue_counts: IssueCounts,
+    pub patch_counts: PatchCounts,
     #[serde(flatten)]
     pub activity: Activity,
 }
 
 impl Document {
-    pub(crate) const PRIMARY_KEY: &str = "id";
+    pub const PRIMARY_KEY: &str = "id";
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn repo_document_carries_schema_version() {
+        assert_eq!(crate::index::SCHEMA_VERSION, 1);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,36 +118,39 @@ impl Activity {
 
 impl Document {
     /// Construct a new [`RepoDocument`] for the given [`RepoId`], [`Doc`],
-    /// [`Activity`], and seeding count.
+    /// [`Activity`], seeding count, and issue and patch counts.
     ///
-    /// If the [`Doc::visibility`] is not public or the [`Doc::project`] fails
-    /// to resolve, then `None` is returned.
+    /// If the [`Doc::visibility`] is not public, then `None` is returned. A
+    /// repo without a project payload is indexed without its name,
+    /// description and default branch.
     pub(crate) fn new(
         rid: RepoId,
         doc: &Doc,
         activity: Activity,
         seeding_count: u64,
+        issue_counts: IssueCounts,
+        patch_counts: PatchCounts,
     ) -> Option<Self> {
         if !doc.visibility().is_public() {
             return None;
         }
 
-        let project = match doc.project() {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::debug!("{rid}: no project payload ({e})");
-                return None;
-            }
-        };
+        let project = doc
+            .project()
+            .inspect_err(|e| tracing::debug!("{rid}: no project payload ({e})"))
+            .ok();
 
         Some(Self {
+            v: crate::index::SCHEMA_VERSION,
             id: DocumentKey::new(rid),
             rid,
-            name: project.name().to_string(),
-            description: project.description().to_string(),
-            default_branch: project.default_branch().clone(),
+            name: project.as_ref().map(|p| p.name().to_string()),
+            description: project.as_ref().map(|p| p.description().to_string()),
+            default_branch: project.as_ref().map(|p| p.default_branch().clone()),
             delegates: doc.delegates().clone(),
             seeding_count,
+            issue_counts,
+            patch_counts,
             activity,
         })
     }
