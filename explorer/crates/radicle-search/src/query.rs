@@ -12,10 +12,11 @@ use thiserror::Error;
 use radicle::identity::{Did, RepoId};
 use radicle::node::policy::{SeedPolicy, SeedingPolicy};
 use radicle::node::{Alias, NodeId};
+use radicle_artifact::trust::Scope;
 
 use crate::index::node;
 use crate::index::repo;
-use crate::index::{cob, inventory, policy};
+use crate::index::{cob, inventory, policy, release};
 
 #[derive(Debug, Error)]
 pub enum SearchError {
@@ -140,6 +141,29 @@ pub(crate) fn cob_list_filter(rid: RepoId, state: Option<&str>) -> String {
     }
 }
 
+/// Which releases a listing shows, as radicle-artifact's `Filters` decide
+/// for a node without a local user: `scope` picks releases by whether a
+/// delegate created them, and those with every artifact redacted by a trusted
+/// party are left out unless `include_redacted` is set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReleaseView {
+    pub scope: Scope,
+    pub include_redacted: bool,
+}
+
+pub(crate) fn release_filter(rid: RepoId, view: ReleaseView) -> String {
+    let mut clauses = vec![eq_filter("rid", rid)];
+    match view.scope {
+        Scope::Trusted => clauses.push("creatorIsDelegate = true".to_string()),
+        Scope::Untrusted => clauses.push("creatorIsDelegate = false".to_string()),
+        Scope::All => {}
+    }
+    if !view.include_redacted {
+        clauses.push("redacted = false".to_string());
+    }
+    clauses.join(" AND ")
+}
+
 fn rids(docs: Vec<serde_json::Value>) -> Vec<RepoId> {
     docs.iter()
         .filter_map(|doc| doc.get("rid")?.as_str()?.parse().ok())
@@ -154,7 +178,7 @@ fn is_not_found(e: &meilisearch_sdk::errors::Error) -> bool {
     )
 }
 
-/// A read-only Meilisearch client over the six indexes radicle-search
+/// A read-only Meilisearch client over the seven indexes radicle-search
 /// publishes. Document construction lives in the indexer; this client
 /// only reads.
 #[derive(Clone)]
@@ -165,6 +189,7 @@ pub struct SearchClient {
     nodes: indexes::Index,
     policies: indexes::Index,
     inventory: indexes::Index,
+    releases: indexes::Index,
     query_timeout: Duration,
 }
 
@@ -188,6 +213,7 @@ impl SearchClient {
             nodes: client.index(index_uid(index_prefix, "nodes")),
             policies: client.index(index_uid(index_prefix, "policies")),
             inventory: client.index(index_uid(index_prefix, "inventory")),
+            releases: client.index(index_uid(index_prefix, "releases")),
             query_timeout,
         })
     }
@@ -379,6 +405,63 @@ impl SearchClient {
         doc.map(|d| ensure_v(d.v).map(|()| d)).transpose()
     }
 
+    pub async fn list_releases(
+        &self,
+        rid: RepoId,
+        view: ReleaseView,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<release::Document>, SearchError> {
+        let filter = release_filter(rid, view);
+        let docs = self
+            .page(
+                &self.releases,
+                Some(&filter),
+                "timestamp:desc",
+                &[],
+                offset,
+                limit,
+            )
+            .await?;
+        Ok(usable_docs("releases", docs))
+    }
+
+    pub async fn get_release(
+        &self,
+        rid: RepoId,
+        oid: &str,
+    ) -> Result<Option<release::Document>, SearchError> {
+        let doc: Option<release::Document> = self
+            .get_document(&self.releases, &cob::doc_id(rid, oid))
+            .await?;
+        doc.map(|d| ensure_v(d.v).map(|()| d)).transpose()
+    }
+
+    pub async fn search_releases(
+        &self,
+        rid: RepoId,
+        q: &str,
+        view: ReleaseView,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<release::Document>, SearchError> {
+        ensure_searchable(offset, limit)?;
+        let filter = release_filter(rid, view);
+        let sort = ["timestamp:desc"];
+        let mut query = self.releases.search();
+        query
+            .with_query(q)
+            .with_filter(&filter)
+            .with_sort(&sort)
+            .with_offset(offset)
+            .with_limit(limit);
+        let result = self.run(query.execute::<serde_json::Value>()).await?;
+        Ok(usable_docs(
+            "releases",
+            result.hits.into_iter().map(|hit| hit.result),
+        ))
+    }
+
     pub async fn get_policy(&self, rid: RepoId) -> Result<Option<SeedingPolicy>, SearchError> {
         let doc: Option<policy::Document> =
             self.get_document(&self.policies, &rid.canonical()).await?;
@@ -443,6 +526,7 @@ impl SearchClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
 
     #[test]
     fn in_filter_quotes_each_value() {
@@ -533,5 +617,38 @@ mod tests {
             cob_list_filter(rid, Some("open")),
             "rid = \"rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp\" AND state = \"open\""
         );
+    }
+
+    #[test]
+    fn release_filter_maps_every_view_combination() {
+        let rid = RepoId::from_str("rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp").unwrap();
+        let base = "rid = \"rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp\"";
+        let filter = |scope, include_redacted| {
+            release_filter(
+                rid,
+                ReleaseView {
+                    scope,
+                    include_redacted,
+                },
+            )
+        };
+
+        assert_eq!(
+            filter(Scope::Trusted, false),
+            format!("{base} AND creatorIsDelegate = true AND redacted = false")
+        );
+        assert_eq!(
+            filter(Scope::Untrusted, false),
+            format!("{base} AND creatorIsDelegate = false AND redacted = false")
+        );
+        assert_eq!(
+            filter(Scope::All, false),
+            format!("{base} AND redacted = false")
+        );
+        assert_eq!(
+            filter(Scope::Trusted, true),
+            format!("{base} AND creatorIsDelegate = true")
+        );
+        assert_eq!(filter(Scope::All, true), base);
     }
 }

@@ -67,6 +67,18 @@ pub struct PatchCounts {
     pub merged: usize,
 }
 
+/// Releases bucketed the way radicle-artifact's `Releases::counts` does: by
+/// whether a delegate created them and whether a trusted party redacted
+/// every artifact.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseCounts {
+    pub delegate: usize,
+    pub delegate_redacted: usize,
+    pub other: usize,
+    pub other_redacted: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -82,6 +94,10 @@ pub struct Document {
     pub seeding_count: u64,
     pub issue_counts: IssueCounts,
     pub patch_counts: PatchCounts,
+    /// `None` in a document written before the counts were indexed, which
+    /// readers report as counts they cannot determine.
+    #[serde(default)]
+    pub release_counts: Option<ReleaseCounts>,
     #[serde(flatten)]
     pub activity: Activity,
 }
@@ -130,6 +146,7 @@ impl Document {
         seeding_count: u64,
         issue_counts: IssueCounts,
         patch_counts: PatchCounts,
+        release_counts: ReleaseCounts,
     ) -> Option<Self> {
         if !doc.visibility().is_public() {
             return None;
@@ -151,6 +168,7 @@ impl Document {
             seeding_count,
             issue_counts,
             patch_counts,
+            release_counts: Some(release_counts),
             activity,
         })
     }
