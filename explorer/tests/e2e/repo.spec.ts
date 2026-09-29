@@ -180,6 +180,36 @@ test("submodules", async ({ page }) => {
   await expect(page.getByText("rips @ 329dee9")).toBeVisible();
 });
 
+test("folder paths list their contents", async ({ page }) => {
+  await page.goto(`${sourceBrowsingUrl}/tree/main/src`);
+
+  await expect(page.getByText("Select a file to view it.")).toBeVisible();
+  await expect(page.locator(".source-tree").getByText("true.c")).toBeVisible();
+  await expect(page.getByText("File not found")).toBeHidden();
+
+  await page.goto(`${sourceBrowsingUrl}/tree/main/src/`);
+  await expect(page.getByText("Select a file to view it.")).toBeVisible();
+});
+
+test("file tree on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(sourceBrowsingUrl);
+
+  const mobileTree = page.locator(".mobile-tree");
+  await mobileTree.getByRole("button", { name: "Show all 8" }).click();
+  await expect(mobileTree.getByText(".hidden")).toBeVisible();
+  await mobileTree.getByRole("button", { name: "Show less" }).click();
+  await expect(
+    mobileTree.getByRole("button", { name: "Show all 8" }),
+  ).toBeVisible();
+
+  await page.goto(`${sourceBrowsingUrl}/tree/main/special`);
+  const filePath = page.getByRole("navigation", { name: "File path" });
+  await expect(filePath).toContainText("special");
+  await mobileTree.getByText("+plus+").click();
+  await expect(filePath).toContainText("+plus+");
+});
+
 test("files with special characters in the filename", async ({ page }) => {
   await page.goto(sourceBrowsingUrl);
 

@@ -17,3 +17,5 @@ export function mediaQuery(query: string) {
 
 // Mobile breakpoint, matching `0px - 719.98px` from public/index.css.
 export const isMobile = mediaQuery("(max-width: 719.98px)");
+
+export const isSmallDesktopDown = mediaQuery("(max-width: 1010.98px)");

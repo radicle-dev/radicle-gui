@@ -200,6 +200,7 @@ export type RepoLoadedRoute =
         path: string;
         rawPath: (commit?: string) => string;
         blobResult: BlobResult;
+        folderTree: Tree | undefined;
         node: RepoNode;
       };
     }
@@ -708,11 +709,17 @@ async function loadTreeView(
   }
 
   const commit = parseRevisionToOid(revision, branchMap);
-  const path = route.path || "/";
+  const path = route.path?.replace(/\/+$/, "") || "/";
   const [tree, blobResult] = await Promise.all([
     api.repo.getTree(route.repo, commit),
     loadBlob(api, repo.rid, commit, path),
   ]);
+  const folderTree =
+    !blobResult.ok && path !== "/" && blobResult.error.status !== 413
+      ? await api.repo
+          .getTree(route.repo, commit, `${path}/`)
+          .catch(() => undefined)
+      : undefined;
   return {
     resource: "repo.source",
     params: {
@@ -727,6 +734,7 @@ async function loadTreeView(
       tree,
       path,
       blobResult,
+      folderTree,
       node: resolveRepoNode(node, repo),
     },
   };
