@@ -22,6 +22,11 @@
   now ends in a transfer error instead of a complete-looking 200
 - **Exit code for a pathless Unix socket**: `--listen unix:` now exits 1 instead
   of 0
+- **Bounded inlined blobs**: The commit and diff endpoints inline a changed
+  file's content in `files` only if each blob is at most 512 KiB and the
+  response's inlined blobs stay within 8 MiB. Both sides of a file are inlined,
+  or neither. The explorer shows files without inlined content without syntax
+  highlighting or image previews
 
 ## radicle-httpd + radicle-search 0.31.0
 

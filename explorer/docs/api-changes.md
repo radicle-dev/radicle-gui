@@ -32,6 +32,13 @@ Explorer supports httpd 0.28.0 and newer, set by `minimumSupportedVersion` in
 
 ## Unreleased
 
+### Bounded diffs
+
+- Changed in place: `files` in the commit and diff responses leaves out blobs
+  over 512 KiB, and blobs once the response holds 8 MiB of them. Both sides of a
+  file are left out together. Older clients already handle a missing blob.
+- Read by: client.
+
 ## 0.31.0
 
 ### API at `/api`
