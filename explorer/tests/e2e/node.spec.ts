@@ -1,3 +1,5 @@
+import type { Route } from "@playwright/test";
+
 import {
   defaultConfig,
   expect,
@@ -111,8 +113,14 @@ test("unreachable seed on repo page shows error with seed selector", async ({
   ).toBeVisible();
 });
 
-test("edit seed bookmarks", async ({ page }) => {
-  // Proxy requests to seed.example.tld to the local test api.
+async function proxyToLocalhost(route: Route) {
+  const response = await route.fetch({
+    url: route.request().url().replace("seed.example.tld", "localhost"),
+  });
+  await route.fulfill({ response });
+}
+
+test("follows a node that moved to another address", async ({ page }) => {
   await page.route(
     url => url.hostname === "seed.example.tld",
     route =>
@@ -125,6 +133,93 @@ test("edit seed bookmarks", async ({ page }) => {
             .replace("seed.example.tld", "localhost"),
         },
       }),
+  );
+
+  await page.goto(`/nodes/seed.example.tld/${sourceBrowsingRid}`, {
+    waitUntil: "networkidle",
+  });
+
+  await expect(page).toHaveURL(`/nodes/localhost/${sourceBrowsingRid}`);
+  await expect(page.getByRole("link", { name: "localhost" })).toHaveAttribute(
+    "href",
+    "/nodes/localhost",
+  );
+});
+
+async function redirectToLocalhost(route: Route) {
+  await route.fulfill({
+    status: 301,
+    headers: {
+      Location: route.request().url().replace("seed.example.tld", "localhost"),
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+test("adding a seed that moved picks its new address", async ({ page }) => {
+  await page.route(
+    url => url.hostname === "seed.example.tld",
+    redirectToLocalhost,
+  );
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const seedSelector = page.getByRole("button", {
+    name: "Search seed selector",
+  });
+  await seedSelector.click();
+  await page.getByRole("button", { name: "Add new" }).click();
+  await page.getByPlaceholder("seed.radicle.example").fill("seed.example.tld");
+  await page.getByPlaceholder("seed.radicle.example").press("Enter");
+
+  await expect(seedSelector).toContainText("localhost");
+  expect(
+    await page.evaluate(
+      () => window.localStorage.getItem("bookmarkedSeeds") ?? "[]",
+    ),
+  ).not.toContain("seed.example.tld");
+});
+
+test("a bookmark that moved onto a default seed is listed once", async ({
+  page,
+}) => {
+  await page.route(
+    url => url.hostname === "seed.example.tld",
+    redirectToLocalhost,
+  );
+
+  await page.goto("/");
+  await page.evaluate(() =>
+    window.localStorage.setItem(
+      "bookmarkedSeeds",
+      JSON.stringify([
+        { hostname: "seed.example.tld", port: 8081, scheme: "http" },
+      ]),
+    ),
+  );
+  await page.goto(`/nodes/seed.example.tld/${sourceBrowsingRid}`, {
+    waitUntil: "networkidle",
+  });
+  await expect(page).toHaveURL(`/nodes/localhost/${sourceBrowsingRid}`);
+
+  const expectListedOnce = async () => {
+    await page.getByRole("button", { name: "Switch node" }).click();
+    await expect(
+      page.getByRole("button", { name: "localhost", exact: true }),
+    ).toHaveCount(1);
+    await expect(page.getByText("seed.example.tld")).toHaveCount(0);
+  };
+
+  await expectListedOnce();
+  await page.reload({ waitUntil: "networkidle" });
+  await expectListedOnce();
+});
+
+test("edit seed bookmarks", async ({ page }) => {
+  // Proxy requests to seed.example.tld to the local test api.
+  await page.route(
+    url => url.hostname === "seed.example.tld",
+    proxyToLocalhost,
   );
 
   await page.goto("/");
@@ -225,16 +320,7 @@ test("breadcrumb picker lists a seed that isn't bookmarked", async ({
   // be served by a seed that is neither bookmarked nor a preferred one.
   await page.route(
     url => url.hostname === "seed.example.tld",
-    route =>
-      route.fulfill({
-        status: 301,
-        headers: {
-          Location: route
-            .request()
-            .url()
-            .replace("seed.example.tld", "localhost"),
-        },
-      }),
+    proxyToLocalhost,
   );
 
   await page.goto(`/nodes/seed.example.tld/${sourceBrowsingRid}`, {

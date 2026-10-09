@@ -6,6 +6,7 @@
 
   import config from "@app/lib/config";
   import { HttpdClient } from "@http-client";
+  import { movedNode } from "@http-client/lib/fetcher";
   import {
     activeUnloadedRouteStore,
     push,
@@ -146,6 +147,7 @@
   }
 
   async function applySeed(seed: BaseUrl) {
+    seed = movedNode(seed) ?? seed;
     const isDefault = config.preferredSeeds.some(s => isEqual(s, seed));
     const isBookmarked = get(bookmarkedSeeds).some(s => isEqual(s, seed));
     if (!isDefault && !isBookmarked) {

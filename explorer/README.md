@@ -182,6 +182,35 @@ and the repository can be cloned over Git by its alias:
 git clone https://seed.example.com/heartwood.git
 ```
 
+## Moving a seed node to another domain
+
+If you move a seed's `radicle-httpd` to a new domain, redirect the old domain so
+existing links keep working. Explorer follows the redirect and switches its URL,
+the selected seed and bookmarks to the new domain. For this, the redirect must
+keep the path and query and carry an `Access-Control-Allow-Origin: *` header.
+Without that header, browsers block the redirect and Explorer reports the node
+as unreachable. With Caddy:
+
+```
+seed.old.example.com {
+    header Access-Control-Allow-Origin *
+    redir https://seed.example.com{uri} permanent
+}
+```
+
+Browsers don't tell Explorer whether a redirect is permanent, so Explorer treats
+every redirect as a move. Don't redirect a seed's domain temporarily, for
+example to a backup node while yours is down. Proxy to it instead: browsers see
+no redirect, so Explorer keeps the old domain. With Caddy:
+
+```
+seed.example.com {
+    reverse_proxy https://backup.example.com {
+        header_up Host {upstream_hostport}
+    }
+}
+```
+
 ## Development
 
 Run `npm run check` before proposing a patch, along with the test suites:
