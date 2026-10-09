@@ -12,7 +12,7 @@ import type { ReleaseScope } from "./repo.js";
 import type { Author } from "./shared.js";
 import type { z } from "zod";
 
-import { number, object, record, string } from "zod";
+import { array, literal, number, object, record, string, union } from "zod";
 
 // The minimum httpd version that explorer supports. Explorer compares only
 // the major, and before 1.0, `0.y` counts as the major. See docs/adr/0001.
@@ -66,8 +66,21 @@ export const legacyMetaSchema = object({
 // `xyz.radicle.crefs` payload names it. It sends that payload, so the client
 // resolves `HEAD` itself. A malformed payload counts as missing, so that the
 // repo still parses. Client: remove when explorer drops httpd 0.30.
+// The canonical ref rules are read by the identity page; malformed rules count
+// as none.
 export const crefsPayloadSchema = object({
-  data: object({ symbolic: record(string(), string()).optional() }),
+  data: object({
+    symbolic: record(string(), string()).optional(),
+    rules: record(
+      string(),
+      object({
+        allow: union([literal("delegates"), array(string())]),
+        threshold: number(),
+      }),
+    )
+      .optional()
+      .catch(undefined),
+  }),
 })
   .optional()
   .catch(undefined);

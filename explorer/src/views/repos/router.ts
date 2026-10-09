@@ -102,7 +102,14 @@ export type RepoRoute =
   | RepoPatchesRoute
   | RepoPatchRoute
   | RepoReleasesRoute
-  | RepoReleaseRoute;
+  | RepoReleaseRoute
+  | RepoIdentityRoute;
+
+interface RepoIdentityRoute {
+  resource: "repo.identity";
+  node: BaseUrl;
+  repo: string;
+}
 
 interface RepoIssuesRoute {
   resource: "repo.issues";
@@ -309,6 +316,15 @@ export type RepoLoadedRoute =
         scope?: ReleaseScope;
         node: RepoNode;
       };
+    }
+  | {
+      resource: "repo.identity";
+      params: {
+        baseUrl: BaseUrl;
+        repo: Repo;
+        repoId: string;
+        node: RepoNode;
+      };
     };
 
 export type BlobResult =
@@ -413,6 +429,20 @@ export async function loadRepoRoute(
       return await loadReleasesView(route);
     } else if (route.resource === "repo.release") {
       return await loadReleaseView(route);
+    } else if (route.resource === "repo.identity") {
+      const [repo, node] = await Promise.all([
+        api.repo.getByRid(route.repo),
+        getRepoNode(api),
+      ]);
+      return {
+        resource: "repo.identity",
+        params: {
+          baseUrl: route.node,
+          repoId: route.repo,
+          repo,
+          node: resolveRepoNode(node, repo),
+        },
+      };
     } else {
       return unreachable(route);
     }
@@ -1157,6 +1187,8 @@ export function resolveRepoRoute(
     }
   } else if (content === "patches") {
     return resolvePatchesRoute(node, repo, segments, urlSearch);
+  } else if (content === "identity") {
+    return { resource: "repo.identity", node, repo };
   } else if (content === "releases") {
     const release = segments.shift();
     const scope =
@@ -1313,6 +1345,8 @@ export function repoRouteToPath(route: RepoRoute): string {
       url += "?scope=untrusted";
     }
     return url;
+  } else if (route.resource === "repo.identity") {
+    return [...pathSegments, "identity"].join("/");
   } else {
     return unreachable(route);
   }
@@ -1390,6 +1424,9 @@ export function repoTitle(loadedRoute: RepoLoadedRoute) {
     title.push("Releases");
   } else if (loadedRoute.resource === "repo.sourceUnavailable") {
     title.push(repoName(repo));
+  } else if (loadedRoute.resource === "repo.identity") {
+    title.push(repoName(repo));
+    title.push("Identity");
   } else {
     return unreachable(loadedRoute);
   }
