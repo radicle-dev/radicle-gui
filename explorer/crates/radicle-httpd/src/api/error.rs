@@ -1,4 +1,4 @@
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
@@ -109,17 +109,68 @@ pub enum Error {
     /// Node error.
     #[error(transparent)]
     Node(#[from] radicle::node::Error),
+
+    /// The configured search backend is unreachable or serving
+    /// incompatible documents.
+    #[error("search backend unavailable")]
+    SearchUnavailable,
+
+    /// A call to the search backend failed. Kept distinct from
+    /// [`Error::SearchUnavailable`] (backend not configured) purely so the
+    /// underlying cause is preserved for logging; both map to the same
+    /// client-facing 503 response.
+    #[error("search backend unavailable")]
+    SearchFailed(#[from] radicle_search::query::SearchError),
+}
+
+impl Error {
+    /// Whether this error belongs to the not-found family. Mirrors exactly
+    /// the variants [`IntoResponse::into_response`] maps to
+    /// [`StatusCode::NOT_FOUND`], so callers that need to special-case
+    /// not-found (e.g. skipping a row rather than failing a listing) stay in
+    /// sync with the response classification.
+    pub(crate) fn is_not_found(&self) -> bool {
+        match self {
+            Error::NotFound => true,
+            Error::CobStore(radicle::cob::store::Error::NotFound(_, _)) => true,
+            Error::Surf(e) => surf_not_found_message(e).is_some(),
+            Error::Git2(e) => e.is_not_found(),
+            Error::Storage(e) => e.is_not_found(),
+            Error::Repository(e) => e.is_not_found(),
+            Error::StorageRef(e) => e.is_not_found(),
+            _ => false,
+        }
+    }
 }
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let message = self.to_string();
+        let service_unavailable = || {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, "5")],
+                Json(json!({
+                    "error": message.clone(),
+                    "code": StatusCode::SERVICE_UNAVAILABLE.as_u16()
+                })),
+            )
+                .into_response()
+        };
         let surf_not_found = match &self {
             Error::Surf(e) => surf_not_found_message(e),
             _ => None,
         };
         let busy = matches!(self, Error::Busy);
         let (status, msg) = match self {
+            Error::SearchUnavailable => return service_unavailable(),
+            Error::SearchFailed(e @ radicle_search::query::SearchError::TooDeep) => {
+                (StatusCode::BAD_REQUEST, Some(e.to_string()))
+            }
+            Error::SearchFailed(e) => {
+                tracing::warn!("search backend call failed: {e:#}");
+                return service_unavailable();
+            }
             Error::NotFound => (StatusCode::NOT_FOUND, None),
             Error::Busy => (StatusCode::SERVICE_UNAVAILABLE, Some(message)),
             Error::CobStore(e @ radicle::cob::store::Error::NotFound(_, _)) => {
@@ -184,5 +235,78 @@ mod tests {
         assert!(response
             .headers()
             .contains_key(axum::http::header::RETRY_AFTER));
+    }
+
+    #[tokio::test]
+    async fn search_unavailable_maps_to_503() {
+        let response = Error::SearchUnavailable.into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "5");
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "error": "search backend unavailable",
+                "code": 503
+            })
+        );
+    }
+
+    #[test]
+    fn search_error_conversion_preserves_source() {
+        use std::error::Error as _;
+
+        let err: Error = radicle_search::query::SearchError::Timeout.into();
+        assert!(matches!(err, Error::SearchFailed(_)));
+        assert!(err.source().is_some());
+    }
+
+    #[tokio::test]
+    async fn search_past_the_hit_cap_maps_to_400() {
+        let err: Error = radicle_search::query::SearchError::TooDeep.into();
+        let response = err.into_response();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "error": "search reaches past the first 10000 results",
+                "code": 400
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn search_failed_maps_to_503() {
+        let err: Error = radicle_search::query::SearchError::SchemaMismatch.into();
+        let response = err.into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "5");
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "error": "search backend unavailable",
+                "code": 503
+            })
+        );
     }
 }

@@ -85,6 +85,8 @@ pub struct Document {
     pub v: u32,
     pub id: DocumentKey,
     pub rid: RepoId,
+    #[serde(default)]
+    pub rid_hex: String,
     /// `None` for a repo without a `xyz.radicle.project` payload, like the
     /// description and default branch below.
     pub name: Option<String>,
@@ -104,6 +106,12 @@ pub struct Document {
 
 impl Document {
     pub const PRIMARY_KEY: &str = "id";
+}
+
+/// Fixed-width hex of the underlying object id: sorts in the same order as
+/// [`RepoId`] itself, which the variable-length base58 `id` does not.
+pub fn rid_hex(rid: RepoId) -> String {
+    (*rid).to_string()
 }
 
 #[cfg(test)]
@@ -133,13 +141,13 @@ impl Activity {
 }
 
 impl Document {
-    /// Construct a new [`RepoDocument`] for the given [`RepoId`], [`Doc`],
+    /// Construct a new [`Document`] for the given [`RepoId`], [`Doc`],
     /// [`Activity`], seeding count, and issue and patch counts.
     ///
     /// If the [`Doc::visibility`] is not public, then `None` is returned. A
     /// repo without a project payload is indexed without its name,
     /// description and default branch.
-    pub(crate) fn new(
+    pub fn new(
         rid: RepoId,
         doc: &Doc,
         activity: Activity,
@@ -161,6 +169,7 @@ impl Document {
             v: crate::index::SCHEMA_VERSION,
             id: DocumentKey::new(rid),
             rid,
+            rid_hex: rid_hex(rid),
             name: project.as_ref().map(|p| p.name().to_string()),
             description: project.as_ref().map(|p| p.description().to_string()),
             default_branch: project.as_ref().map(|p| p.default_branch().clone()),

@@ -287,7 +287,7 @@ async fn live_filters_and_reads() {
     assert_eq!(docs[0].name.as_deref(), Some("hello-world"));
 
     let did = Did::from(profile.public_key);
-    let delegate_rids = client.repos_by_delegate(&did, 10).await.unwrap();
+    let delegate_rids = client.repos_by_delegate(&did, 0, 10).await.unwrap();
     assert_eq!(delegate_rids, vec![rid]);
 
     let open = client
@@ -366,11 +366,12 @@ async fn live_release_reads() {
 
 #[tokio::test]
 #[ignore]
-async fn live_pagination_cap() {
-    const EXTRA: u64 = 1500;
+async fn live_listings_page_past_the_search_cap() {
+    const EXTRA: u64 = crate::index::MAX_TOTAL_HITS as u64 + 500;
+    const DEEP: usize = crate::index::MAX_TOTAL_HITS + 400;
 
     let meili = LiveMeili::spawn();
-    let (_tmp, _profile, rid, client) = seeded_client(&meili).await;
+    let (_tmp, profile, rid, client) = seeded_client(&meili).await;
     let config = config_with(&meili.url);
     let indexes = Indexes::connect(&config).expect("connect to meilisearch");
 
@@ -388,6 +389,7 @@ async fn live_pagination_cap() {
             let mut doc = template.clone();
             doc.id = DocumentKey::new(synthetic_rid);
             doc.rid = synthetic_rid;
+            doc.rid_hex = repo::rid_hex(synthetic_rid);
             doc
         })
         .collect();
@@ -397,48 +399,48 @@ async fn live_pagination_cap() {
         .await
         .expect("upsert synthetic repo docs");
 
-    let ready = poll_until(Duration::from_secs(30), || {
-        let client = client.clone();
-        async move {
-            client
-                .sorted_rids(SortField::SeedingCount, 0, 1500)
-                .await
-                .map(|rids| rids.len() >= 1201)
-                .unwrap_or(false)
-        }
-    })
-    .await;
-    assert!(
-        ready,
-        "synthetic repo docs did not finish indexing within 30s"
-    );
-
-    let rids = client
-        .sorted_rids(SortField::SeedingCount, 0, 1500)
-        .await
-        .unwrap();
-    assert!(
-        rids.len() >= 1201,
-        "expected at least 1201 rids past the engine's default 1000-hit cap, got {}",
-        rids.len()
-    );
-
     let by_id = |offset, limit| {
         let client = client.clone();
         async move {
             client
-                .sorted_rids(SortField::Id, offset, limit)
+                .sorted_rids(SortField::Rid, offset, limit)
                 .await
                 .unwrap()
         }
     };
-    let first_page = by_id(0, 50).await;
-    let second_page = by_id(50, 50).await;
+    let ready = poll_until(Duration::from_secs(60), || {
+        let deep = by_id(DEEP, 50);
+        async move { deep.await.len() == 50 }
+    })
+    .await;
+    assert!(
+        ready,
+        "synthetic repo docs did not finish indexing within 60s"
+    );
+
+    let first_page = by_id(DEEP, 50).await;
+    let second_page = by_id(DEEP + 50, 50).await;
     assert_eq!(first_page.len(), 50);
     assert_eq!(second_page.len(), 50);
     assert!(first_page.iter().all(|rid| !second_page.contains(rid)));
     let both_pages: Vec<RepoId> = first_page.into_iter().chain(second_page).collect();
-    assert_eq!(by_id(0, 100).await, both_pages);
+    assert_eq!(by_id(DEEP, 100).await, both_pages);
+    assert!(both_pages.windows(2).all(|pair| pair[0] < pair[1]));
+
+    let did = Did::from(profile.public_key);
+    let delegated = client.repos_by_delegate(&did, DEEP, 100).await.unwrap();
+    assert_eq!(delegated, both_pages);
+
+    let by_seeding = client
+        .sorted_rids(SortField::SeedingCount, DEEP, 50)
+        .await
+        .unwrap();
+    assert_eq!(by_seeding.len(), 50);
+
+    let shallow = client.search_by_query("", 0, 10).await.unwrap();
+    assert_eq!(shallow.len(), 10);
+    let too_deep = client.search_by_query("", DEEP, 50).await.unwrap_err();
+    assert!(matches!(too_deep, SearchError::TooDeep), "{too_deep:?}");
 }
 
 #[tokio::test]

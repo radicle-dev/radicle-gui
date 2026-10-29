@@ -101,7 +101,7 @@ fn usable_doc<D: serde::de::DeserializeOwned>(index: &str, doc: serde_json::Valu
 pub enum SortField {
     HeadCommitterTime,
     SeedingCount,
-    Id,
+    Rid,
 }
 
 impl SortField {
@@ -109,14 +109,14 @@ impl SortField {
         match self {
             Self::HeadCommitterTime => repo::FIELD_HEAD_COMMITTER_TIME,
             Self::SeedingCount => repo::FIELD_SEEDING_COUNT,
-            Self::Id => repo::Document::PRIMARY_KEY,
+            Self::Rid => repo::FIELD_RID_HEX,
         }
     }
 
     fn direction(self) -> &'static str {
         match self {
             Self::HeadCommitterTime | Self::SeedingCount => "desc",
-            Self::Id => "asc",
+            Self::Rid => "asc",
         }
     }
 }
@@ -502,24 +502,19 @@ impl SearchClient {
         doc.map(|d| ensure_v(d.v).map(|()| d.repos)).transpose()
     }
 
+    /// A page of the repos `did` is a delegate of, in [`RepoId`] order.
     pub async fn repos_by_delegate(
         &self,
         did: &Did,
-        max: usize,
+        offset: usize,
+        limit: usize,
     ) -> Result<Vec<RepoId>, SearchError> {
         let filter = eq_filter("delegates", did);
-        let attrs = ["rid"];
-        let mut query = self.repos.search();
-        query
-            .with_filter(&filter)
-            .with_limit(max)
-            .with_attributes_to_retrieve(Selectors::Some(&attrs));
-        let result = self.run(query.execute::<RidHit>()).await?;
-        Ok(result
-            .hits
-            .into_iter()
-            .filter_map(|hit| hit.result.rid.parse::<RepoId>().ok())
-            .collect())
+        let sort = format!("{}:asc", repo::FIELD_RID_HEX);
+        let docs = self
+            .page(&self.repos, Some(&filter), &sort, &["rid"], offset, limit)
+            .await?;
+        Ok(rids(docs))
     }
 }
 

@@ -39,6 +39,25 @@
 - **Concurrent diff limit**: At most 4 commit, diff and diff stats requests
   compute diffs at the same time. Others wait up to 10 seconds, then get a 503
   with `Retry-After`
+- **Meilisearch source mode**: `RADICLE_HTTPD_SOURCE=meilisearch` serves all
+  derived data (listings, search, issues, patches, aliases, policies, inventory,
+  stats) from the six Meilisearch indexes radicle-search publishes; SQLite is
+  never opened. Default remains `sqlite` (unchanged behavior). `/info` reports
+  the active source (`httpd.source`). Text search covers the first 10,000
+  results in this mode: a request that reaches past them gets a 400. Listings
+  have no such limit
+- **Breaking (config)**: `RADICLE_SEARCH_INDEX_NAME` is replaced by
+  `RADICLE_SEARCH_INDEX_PREFIX` in both radicle-search and radicle-httpd
+
+### radicle-search
+
+- **Six indexes**: radicle-search publishes six indexes (repos, issues, patches,
+  nodes, policies, inventory) with issue/patch full-text fields and participant
+  DIDs
+- **Repos without a project payload**: radicle-search indexes a public repo
+  without a `xyz.radicle.project` payload, leaving out its name, description and
+  default branch, so a Meilisearch-mode httpd lists and serves it like SQLite
+  mode does
 
 ## radicle-httpd + radicle-search 0.31.0
 

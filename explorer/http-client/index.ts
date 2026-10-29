@@ -133,6 +133,7 @@ const infoSchema = z.object({
     searchAvailable: z.boolean(),
     // Absent on older httpd, see `releasesSupported`.
     releases: z.boolean().optional(),
+    source: z.enum(["sqlite", "meilisearch"]).optional(),
   }),
 });
 
