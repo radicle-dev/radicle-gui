@@ -4,7 +4,9 @@ import { devices } from "@playwright/test";
 const config: PlaywrightTestConfig = {
   testDir: "./tests/e2e",
   outputDir: "./tests/artifacts",
-  timeout: 10_000,
+  // A test that starts its own peer waits for radicle-search to set up its
+  // indexes in Meilisearch mode, which alone takes most of the default.
+  timeout: process.env.E2E_SOURCE === "meilisearch" ? 30_000 : 10_000,
   expect: {
     timeout: 5000,
   },

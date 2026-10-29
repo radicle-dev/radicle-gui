@@ -2,9 +2,10 @@
 # parallel with fixture creation, and asserts the pinned rad and radicle-httpd
 # versions are on PATH.
 #
-# This step shares the `deps` volume with the steps in explorer-node-checks.yml.
-# Keep the cache paths the same as the ones there, and see that file for how the
-# volume works and why this step waits for explorer-check.
+# The first step shares the `deps` volume with the steps in
+# explorer-node-checks.yml. Keep the cache paths the same as the ones there, and
+# see that file for how the volume works and why this step waits for
+# explorer-check.
 
 env:
   CI: "true"
@@ -32,7 +33,8 @@ steps:
       # Ships the browsers at /ms-playwright, so nothing here installs them. The
       # tag must match @playwright/test in package.json — Playwright refuses
       # browsers built for another version.
-      - docker#v5.14.0:
+      - &playwright_docker
+        docker#v5.14.0:
           image: "mcr.microsoft.com/playwright:v1.61.1-noble"
           # Chromium exhausts Docker's default 64MB /dev/shm.
           ipc: host
@@ -51,3 +53,43 @@ steps:
       - mkdir -p tests/artifacts
       - ./scripts/install-binaries
       - npm run test:e2e -- --project chromium
+
+  # The same suite against a radicle-httpd in Meilisearch mode, which the step
+  # above never starts: it runs the pinned release in SQLite mode.
+  # test:e2e:meili compiles radicle-httpd and radicle-search from the checkout,
+  # so this step also runs when only the crates change.
+  #
+  # It keeps a volume of its own. The toolchain and the target directory would
+  # otherwise ride along in every step that attaches `deps`, and a step that
+  # commits `deps` after this one would discard them. The cached paths sit
+  # inside the checkout because the container sees only the checkout and
+  # /cache/bkcache, hence the CARGO_HOME and RUSTUP_HOME below.
+  - label: "🎭 explorer e2e meilisearch"
+    key: explorer-e2e-meili
+    if_changed: "{explorer/**,shared/**,package{,-lock}.json,.npmrc,.nvmrc,.buildkite/explorer-*.yml}"
+    timeout_in_minutes: 45
+    cache:
+      name: e2e-meili
+      paths:
+        - "explorer/.npm-cache"
+        - "explorer/tests/tmp/bin"
+        - "explorer/.ci-cargo"
+        - "explorer/.ci-rustup"
+        - "explorer/target"
+    artifact_paths:
+      - "explorer/tests/artifacts/**/*"
+    plugins:
+      - *playwright_docker
+    commands:
+      - cd explorer
+      - npm ci
+      # Besides the decompressors, the image lacks the C toolchain that the
+      # crates' native dependencies build with.
+      - apt-get update -qq && apt-get install -y -qq xz-utils bzip2 build-essential pkg-config
+      # The commands share one shell, so the exports reach cargo below. rustup
+      # reads the toolchain version from explorer/rust-toolchain.
+      - export CARGO_HOME="$$PWD/.ci-cargo" RUSTUP_HOME="$$PWD/.ci-rustup"
+      - export PATH="$$CARGO_HOME/bin:$$PATH"
+      - command -v rustup >/dev/null 2>&1 || curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal
+      - mkdir -p tests/artifacts
+      - npm run test:e2e:meili -- --project chromium
