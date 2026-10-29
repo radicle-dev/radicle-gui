@@ -718,4 +718,26 @@ export class Client {
       perPage,
     );
   }
+
+  public async searchReleases(
+    rid: string,
+    query: {
+      q: string;
+      page?: number;
+      perPage?: number;
+      scope?: ReleaseScope;
+      showRedacted?: boolean;
+    },
+    options?: RequestOptions,
+  ): Promise<Release[]> {
+    return this.#fetcher.fetchOk(
+      {
+        method: "GET",
+        path: `repos/${rid}/releases/search`,
+        query,
+        options,
+      },
+      releasesSchema,
+    );
+  }
 }

@@ -6,23 +6,52 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use radicle::git::Oid;
-use radicle::identity::Did;
+use radicle::identity::{Did, RepoId};
 use radicle::node::AliasStore;
-use radicle::storage::git::Repository;
 
-use radicle_artifact::display::{CommitTitle, TagName};
 use radicle_artifact::trust::{Scope, Trust};
 use radicle_artifact::{cache_db_path, Artifact, Cid, Filters, Release, ReleaseId, Releases};
+use radicle_search::index::release;
+use radicle_search::query::ReleaseView;
 
 use crate::api;
 use crate::api::error::Error;
 use crate::api::json::Author;
-use crate::api::query::{ReleaseScope, ReleasesQuery, MAX_PER_PAGE};
+use crate::api::query::{
+    ReleaseScope, ReleasesQuery, ReleasesSearchQuery, MAX_PER_PAGE, MAX_QUERY_LEN,
+};
 use crate::api::Context;
 use crate::axum_extra::{Path, Query};
 
 /// Default number of releases returned per page.
 const DEFAULT_PER_PAGE: usize = 30;
+
+/// The releases a listing asks for. `allAuthors` is the compat spelling of
+/// every author, ignored when `scope` is set.
+fn view_from(
+    scope: Option<ReleaseScope>,
+    all_authors: Option<bool>,
+    show_redacted: Option<bool>,
+) -> ReleaseView {
+    ReleaseView {
+        scope: match (scope, all_authors) {
+            (Some(ReleaseScope::Untrusted), _) => Scope::Untrusted,
+            (None, Some(true)) => Scope::All,
+            _ => Scope::Trusted,
+        },
+        include_redacted: show_redacted.unwrap_or(false),
+    }
+}
+
+/// The filters for `view`. A web node has no local user, so only delegates
+/// are trusted.
+fn filters(view: ReleaseView, delegates: &BTreeSet<Did>) -> Filters<'_> {
+    Filters {
+        trust: Trust::new(delegates, None),
+        scope: view.scope,
+        include_redacted: view.include_redacted,
+    }
+}
 
 /// Serialize a single artifact. Locations are flattened across contributors
 /// into `{ user, url }` entries; attestations are the attesting nodes;
@@ -64,24 +93,18 @@ fn artifact_json(
     })
 }
 
-/// Serialize a release. The COB has no title field: it is resolved from the
-/// tag message when a tag is linked, otherwise the commit summary. `filters`
-/// omits the artifacts hidden under the current view; `None` keeps all of
-/// them, as a release fetched by id does.
+/// Serialize a release. The COB has no title field: `text` carries the one
+/// resolved from the tag message when a tag is linked, otherwise the commit
+/// summary. `filters` omits the artifacts hidden under the current view;
+/// `None` keeps all of them, as a release fetched by id does.
 fn release_json(
     id: ReleaseId,
     release: &Release,
-    repo: &Repository,
+    text: release::Text,
     aliases: &impl AliasStore,
     delegates: &BTreeSet<Did>,
     filters: Option<Filters>,
 ) -> Value {
-    let title = release
-        .tag()
-        .and_then(|tag| repo.title(tag))
-        .or_else(|| repo.title(release.oid()));
-    let tag_name = release.tag().and_then(|tag| repo.tag_name(tag));
-
     let artifacts = release
         .artifacts()
         .iter()
@@ -93,8 +116,8 @@ fn release_json(
         "id": id.to_string(),
         "oid": release.oid(),
         "tag": release.tag(),
-        "tagName": tag_name,
-        "title": title,
+        "tagName": text.tag_name,
+        "title": text.title,
         "createdAt": release.timestamp().as_secs(),
         "creator": Author::new(release.creator()).as_json(aliases),
         "artifacts": artifacts,
@@ -113,6 +136,62 @@ fn listed_filters(filters: Filters<'_>) -> Filters<'_> {
     }
 }
 
+fn from_doc(doc: &release::Document) -> Result<(ReleaseId, Release), Error> {
+    let oid: Oid = doc.cob_id.parse().map_err(|e| {
+        tracing::warn!(
+            "release {} has unparsable cob id {}: {e}",
+            doc.id,
+            doc.cob_id
+        );
+        Error::SearchUnavailable
+    })?;
+    let release: Release = serde_json::from_str(&doc.cob).map_err(|e| {
+        tracing::warn!("release {} failed to deserialize: {e}", doc.id);
+        Error::SearchUnavailable
+    })?;
+    Ok((ReleaseId::from(oid), release))
+}
+
+/// Serialize release documents with aliases from the index, opening git only
+/// for the delegate set. A document whose payload does not deserialize is
+/// skipped.
+async fn serialize_docs(
+    ctx: &Context,
+    rid: RepoId,
+    docs: Vec<release::Document>,
+    view: Option<ReleaseView>,
+) -> Result<Vec<Value>, Error> {
+    let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
+    let nids = api::unique_nids(
+        docs.iter()
+            .flat_map(|d| d.dids.iter().map(|did| *did.as_key())),
+    );
+    let aliases = backend.get_aliases(&nids).await?;
+    let delegates: BTreeSet<Did> = {
+        let ctx = ctx.clone();
+        api::blocking(move || {
+            let (_, doc) = ctx.repo(rid)?;
+            Ok::<_, Error>(doc.delegates().iter().copied().collect())
+        })
+        .await?
+    };
+    Ok(docs
+        .into_iter()
+        .filter_map(|d| {
+            let (id, release) = from_doc(&d).ok()?;
+            let text = release::Text {
+                title: d.title,
+                tag_name: d.tag_name,
+                description: d.description,
+            };
+            let filters = view.map(|view| listed_filters(filters(view, &delegates)));
+            Some(release_json(
+                id, &release, text, &aliases, &delegates, filters,
+            ))
+        })
+        .collect())
+}
+
 /// Get repo releases list, newest first.
 /// `GET /repos/:rid/releases`
 ///
@@ -128,55 +207,26 @@ pub async fn list_handler(
     Query(qs): Query<ReleasesQuery>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let releases = api::blocking(move || {
-        let (repo, _) = ctx.repo(rid)?;
-        let aliases = ctx.profile.aliases();
-        let ReleasesQuery {
-            page,
-            per_page,
-            scope,
-            all_authors,
-            show_redacted,
-        } = qs;
-        let page = page.unwrap_or(0);
-        let per_page = per_page.unwrap_or(DEFAULT_PER_PAGE).min(MAX_PER_PAGE);
+    let ReleasesQuery {
+        page,
+        per_page,
+        scope,
+        all_authors,
+        show_redacted,
+    } = qs;
+    let page = page.unwrap_or(0);
+    let per_page = per_page.unwrap_or(DEFAULT_PER_PAGE).min(MAX_PER_PAGE);
+    let view = view_from(scope, all_authors, show_redacted);
+    let offset = page.saturating_mul(per_page);
 
-        // Read through the SQLite cache; it self-warms on read and is shared
-        // with other release reads on this node. `list` is sorted newest
-        // first and lazy, so only the rows up to the requested page are read.
-        let store = Releases::open_cached(&repo, cache_db_path(ctx.profile.cobs()))?;
-        // A web node has no local user, so only delegates are trusted unless
-        // widened.
-        let filters = Filters {
-            trust: Trust::new(store.delegates(), None),
-            scope: match (scope, all_authors) {
-                (Some(ReleaseScope::Untrusted), _) => Scope::Untrusted,
-                (None, Some(true)) => Scope::All,
-                _ => Scope::Trusted,
-            },
-            include_redacted: show_redacted.unwrap_or(false),
-        };
-        let releases = store
-            .list()?
-            .filter_map(Result::ok)
-            .filter(|(_, release)| filters.shows_release(release))
-            .skip(page * per_page)
-            .take(per_page)
-            .map(|(id, release)| {
-                release_json(
-                    ReleaseId::from(id),
-                    &release,
-                    &repo,
-                    &aliases,
-                    store.delegates(),
-                    Some(listed_filters(filters)),
-                )
-            })
-            .collect::<Vec<_>>();
-
-        Ok::<_, Error>(releases)
-    })
-    .await?;
+    let releases = match ctx.source() {
+        crate::Source::Meilisearch => {
+            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
+            let docs = backend.list_releases(rid, view, offset, per_page).await?;
+            serialize_docs(&ctx, rid, docs, Some(view)).await?
+        }
+        crate::Source::Sqlite => storage_releases(ctx, rid, view, None, offset, per_page).await?,
+    };
 
     Ok::<_, Error>(Json(releases))
 }
@@ -188,27 +238,172 @@ pub async fn get_handler(
     Path((rid, release_id)): Path<(String, Oid)>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let value = api::blocking(move || {
-        let (repo, _) = ctx.repo(rid)?;
-        let aliases = ctx.profile.aliases();
-        let cache = cache_db_path(ctx.profile.cobs());
-        let store = Releases::open_cached(&repo, cache)?;
-        let release = store
-            .get(&ReleaseId::from(release_id))?
-            .ok_or(Error::NotFound)?;
 
-        Ok::<_, Error>(release_json(
-            ReleaseId::from(release_id),
-            &release,
-            &repo,
-            &aliases,
-            store.delegates(),
-            None,
-        ))
-    })
-    .await?;
+    let value = match ctx.source() {
+        crate::Source::Meilisearch => {
+            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
+            let doc = backend
+                .get_release(rid, &release_id.to_string())
+                .await?
+                .ok_or(Error::NotFound)?;
+            from_doc(&doc)?;
+            let mut releases = serialize_docs(&ctx, rid, vec![doc], None).await?;
+            releases.pop().ok_or(Error::NotFound)?
+        }
+        crate::Source::Sqlite => {
+            api::blocking(move || {
+                let (repo, _) = ctx.repo(rid)?;
+                let aliases = ctx.profile.aliases();
+                let cache = cache_db_path(ctx.profile.cobs());
+                let store = Releases::open_cached(&repo, cache)?;
+                let release = store
+                    .get(&ReleaseId::from(release_id))?
+                    .ok_or(Error::NotFound)?;
+                let text = release::text(&repo, &release);
+
+                Ok::<_, Error>(release_json(
+                    ReleaseId::from(release_id),
+                    &release,
+                    text,
+                    &aliases,
+                    store.delegates(),
+                    None,
+                ))
+            })
+            .await?
+        }
+    };
 
     Ok::<_, Error>(Json(value))
+}
+
+/// Search a repo's releases by title, tag text, artifact name, URL or
+/// participant DID, under the same scopes as the list.
+/// `GET /repos/:rid/releases/search`
+pub async fn search_handler(
+    State(ctx): State<Context>,
+    Path(rid): Path<String>,
+    Query(qs): Query<ReleasesSearchQuery>,
+) -> impl IntoResponse {
+    let rid = ctx.resolve_repo(&rid)?;
+    let q: String =
+        qs.q.unwrap_or_default()
+            .chars()
+            .take(MAX_QUERY_LEN)
+            .collect();
+    let page = qs.page.unwrap_or(0);
+    let per_page = qs.per_page.unwrap_or(DEFAULT_PER_PAGE).min(MAX_PER_PAGE);
+    let view = view_from(qs.scope, None, qs.show_redacted);
+    let offset = page.saturating_mul(per_page);
+
+    let releases = match ctx.source() {
+        crate::Source::Meilisearch => {
+            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
+            let docs = backend
+                .search_releases(rid, &q, view, offset, per_page)
+                .await?;
+            serialize_docs(&ctx, rid, docs, Some(view)).await?
+        }
+        crate::Source::Sqlite => {
+            if let Some(backend) = ctx.search() {
+                match backend
+                    .search_releases(rid, &q, view, offset, per_page)
+                    .await
+                {
+                    Ok(docs) => match serialize_docs(&ctx, rid, docs, Some(view)).await {
+                        Ok(releases) => return Ok::<_, Error>(Json(json!(releases))),
+                        Err(e) => tracing::warn!(
+                            "release search backend failed, falling back to storage walk ({e:?})"
+                        ),
+                    },
+                    Err(e) => tracing::warn!(
+                        "release search backend failed, falling back to storage walk ({e:#})"
+                    ),
+                }
+            }
+            storage_releases(ctx, rid, view, Some(q), offset, per_page).await?
+        }
+    };
+    Ok::<_, Error>(Json(json!(releases)))
+}
+
+fn search_fields(release: &Release, text: &release::Text) -> Vec<String> {
+    let mut fields: Vec<String> = Vec::new();
+    fields.extend(text.title.clone());
+    fields.extend(text.tag_name.clone());
+    fields.push(text.description.clone());
+    for artifact in release.artifacts().values() {
+        fields.push(artifact.name().to_string());
+        fields.extend(
+            artifact
+                .locations()
+                .values()
+                .flatten()
+                .map(|u| u.to_string()),
+        );
+    }
+    fields.extend(
+        release::participants(release)
+            .iter()
+            .map(|did| did.to_string()),
+    );
+    fields
+}
+
+/// Page the releases under `view` from the release cache, newest first,
+/// keeping only those matching `q` when one is given.
+async fn storage_releases(
+    ctx: Context,
+    rid: RepoId,
+    view: ReleaseView,
+    q: Option<String>,
+    offset: usize,
+    per_page: usize,
+) -> Result<Vec<Value>, Error> {
+    api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let aliases = ctx.profile.aliases();
+
+        // Read through the SQLite cache; it self-warms on read and is shared
+        // with other release reads on this node. `list` is sorted newest
+        // first and lazy, so only the rows up to the requested page are read.
+        let store = Releases::open_cached(&repo, cache_db_path(ctx.profile.cobs()))?;
+        let delegates = store.delegates();
+        let filters = filters(view, delegates);
+        let shown = store
+            .list()?
+            .filter_map(Result::ok)
+            .filter(|(_, release)| filters.shows_release(release))
+            .map(|(id, release)| {
+                let text = q.is_some().then(|| release::text(&repo, &release));
+                (id, release, text)
+            })
+            .filter(|(_, release, text)| match (q.as_deref(), text) {
+                (Some(q), Some(text)) => {
+                    let fields = search_fields(release, text);
+                    release::text_matches(q, fields.iter().map(String::as_str))
+                }
+                _ => true,
+            });
+        let releases = shown
+            .skip(offset)
+            .take(per_page)
+            .map(|(id, release, text)| {
+                let text = text.unwrap_or_else(|| release::text(&repo, &release));
+                release_json(
+                    ReleaseId::from(id),
+                    &release,
+                    text,
+                    &aliases,
+                    delegates,
+                    Some(listed_filters(filters)),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        Ok::<_, Error>(releases)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -222,14 +417,17 @@ mod routes {
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
+    use radicle::cob::ObjectId;
     use radicle::crypto::{Seed, SigningKey};
     use radicle::git::Oid;
     use radicle::identity::RepoId;
-    use radicle::storage::WriteStorage;
+    use radicle::storage::{ReadStorage, WriteStorage};
 
     use radicle_artifact::{Cid, Releases};
+    use radicle_search::index::release;
     use url::Url;
 
+    use crate::api::backend::Backend;
     use crate::api::Context;
     use crate::test::{get, seed, DID, HEAD, PARENT, RID};
 
@@ -268,6 +466,160 @@ mod routes {
             .unwrap();
 
         release.id().oid().to_string()
+    }
+
+    fn create_release_entry(
+        ctx: &Context,
+        signer_seed: [u8; 32],
+    ) -> (ObjectId, radicle_artifact::Release) {
+        let id = create_release(ctx, signer_seed);
+        let rid = RepoId::from_str(RID).unwrap();
+        let repo = ctx.profile().storage.repository(rid).unwrap();
+        let oid = Oid::from_str(&id).unwrap();
+        let release = Releases::open(&repo)
+            .unwrap()
+            .get(&radicle_artifact::ReleaseId::from(oid))
+            .unwrap()
+            .unwrap();
+        (ObjectId::from(oid), release)
+    }
+
+    fn release_doc(
+        ctx: &Context,
+        id: &ObjectId,
+        release: &radicle_artifact::Release,
+    ) -> release::Document {
+        let rid = RepoId::from_str(RID).unwrap();
+        let repo = ctx.profile().storage.repository(rid).unwrap();
+        let doc_at = radicle::storage::ReadRepository::identity_doc(&repo).unwrap();
+        release::Document::new(
+            rid,
+            id,
+            release,
+            release::text(&repo, release),
+            doc_at.delegates(),
+        )
+        .unwrap()
+    }
+
+    fn seed_meili_releases(dir: &std::path::Path, seeds: &[[u8; 32]]) -> (Context, Vec<String>) {
+        let mut ctx = crate::test::seed_meili(dir);
+        let mut ids = Vec::new();
+        let mut fake = match ctx.search() {
+            Some(Backend::Fake(fake)) => fake.clone(),
+            _ => unreachable!("seed_meili installs a fake backend"),
+        };
+        for seed in seeds {
+            let (id, release) = create_release_entry(&ctx, *seed);
+            fake.releases.push(release_doc(&ctx, &id, &release));
+            ids.push(id.to_string());
+        }
+        fake.repos[0].release_counts = Some(release::counts(&fake.releases));
+        ctx.set_search_backend(crate::Source::Meilisearch, Backend::Fake(fake));
+        (ctx, ids)
+    }
+
+    #[tokio::test]
+    async fn test_meili_releases_list_matches_sqlite_shape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
+        let app = app(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/releases")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.json().await;
+        assert!(body[0]["createdAt"].as_u64().unwrap() > 0);
+        body[0]["createdAt"].take();
+
+        assert_eq!(
+            body,
+            json!([{
+                "id": ids[0],
+                "oid": HEAD,
+                "tag": null,
+                "tagName": null,
+                "title": "Add another folder",
+                "createdAt": null,
+                "creator": { "id": DID, "alias": "seed" },
+                "artifacts": [{
+                    "cid": CID,
+                    "name": "linux-amd64",
+                    "author": { "id": DID, "alias": "seed" },
+                    "locations": [
+                        { "user": { "id": DID, "alias": "seed" }, "url": LOCATION }
+                    ],
+                    "attestations": [],
+                    "redactions": [],
+                    "metadata": {},
+                }],
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_meili_releases_list_applies_view_flags() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, _) = seed_meili_releases(tmp.path(), &[NON_DELEGATE_SEED]);
+        let app = app(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/releases")).await;
+        assert_eq!(response.json().await, json!([]));
+
+        let response = get(&app, format!("/repos/{RID}/releases?allAuthors=true")).await;
+        assert_eq!(response.json().await.as_array().unwrap().len(), 1);
+
+        let response = get(&app, format!("/repos/{RID}/releases?scope=untrusted")).await;
+        let body = response.json().await;
+        assert_eq!(body.as_array().unwrap().len(), 1);
+        assert_eq!(body[0]["artifacts"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn test_meili_release_by_id_and_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
+        let app = app(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/releases/{}", ids[0])).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.json().await;
+        assert_eq!(body["id"], json!(ids[0]));
+        assert_eq!(body["title"], json!("Add another folder"));
+        assert_eq!(body["artifacts"][0]["cid"], json!(CID));
+
+        let response = get(
+            &app,
+            format!("/repos/{RID}/releases/ffffffffffffffffffffffffffffffffffffffff"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_meili_release_corrupt_doc_is_skipped_in_lists_and_503_by_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED, NON_DELEGATE_SEED]);
+        let mut fake = match ctx.search() {
+            Some(Backend::Fake(fake)) => fake.clone(),
+            _ => unreachable!("seed_meili_releases installs a fake backend"),
+        };
+        fake.releases[1].cob = "not json".to_string();
+        ctx.set_search_backend(crate::Source::Meilisearch, Backend::Fake(fake));
+        let app = app(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/releases?allAuthors=true")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.json().await;
+        let listed: Vec<&str> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|release| release["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed, vec![ids[0].as_str()]);
+
+        let response = get(&app, format!("/repos/{RID}/releases/{}", ids[1])).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
@@ -573,5 +925,74 @@ mod routes {
         assert_eq!(response.status(), StatusCode::OK);
         let len = response.json().await.as_array().unwrap().len();
         assert!(len <= crate::api::query::MAX_PER_PAGE);
+    }
+
+    #[tokio::test]
+    async fn test_meili_release_search_hits_text_and_dids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
+        let app = app(ctx);
+
+        for q in ["amd64", "another%20folder", "example.com", DID] {
+            let response = get(&app, format!("/repos/{RID}/releases/search?q={q}")).await;
+            assert_eq!(response.status(), StatusCode::OK, "query {q}");
+            let body = response.json().await;
+            assert_eq!(body.as_array().unwrap().len(), 1, "query {q}");
+            assert_eq!(body[0]["id"], json!(ids[0]), "query {q}");
+        }
+
+        let response = get(&app, format!("/repos/{RID}/releases/search?q=windows")).await;
+        assert_eq!(response.json().await, json!([]));
+    }
+
+    #[tokio::test]
+    async fn test_meili_release_search_respects_the_view() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, _) = seed_meili_releases(tmp.path(), &[NON_DELEGATE_SEED]);
+        let app = app(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/releases/search?q=amd64")).await;
+        assert_eq!(response.json().await, json!([]));
+
+        let response = get(
+            &app,
+            format!("/repos/{RID}/releases/search?q=amd64&scope=untrusted"),
+        )
+        .await;
+        assert_eq!(response.json().await.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_sqlite_release_search_walks_storage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let id = create_release(&ctx, DELEGATE_SEED);
+        let app = app(ctx);
+
+        for q in ["AMD64", "another folder", DID] {
+            let response = get(
+                &app,
+                format!("/repos/{RID}/releases/search?q={}", q.replace(' ', "%20")),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK, "query {q}");
+            let body = response.json().await;
+            assert_eq!(body.as_array().unwrap().len(), 1, "query {q}");
+            assert_eq!(body[0]["id"], json!(id), "query {q}");
+        }
+
+        let response = get(&app, format!("/repos/{RID}/releases/search?q=windows")).await;
+        assert_eq!(response.json().await, json!([]));
+    }
+
+    #[tokio::test]
+    async fn test_release_search_route_wins_over_release_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app(seed(tmp.path()));
+
+        let response = get(&app, format!("/repos/{RID}/releases/search")).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json().await, json!([]));
     }
 }

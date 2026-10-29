@@ -80,6 +80,19 @@ pub enum ReleaseScope {
     Untrusted,
 }
 
+#[cfg(feature = "artifacts")]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleasesSearchQuery {
+    pub q: Option<String>,
+    pub page: Option<usize>,
+    pub per_page: Option<usize>,
+    /// Whose releases and artifacts to show. Defaults to trusted.
+    pub scope: Option<ReleaseScope>,
+    /// Include artifacts redacted by their author or a delegate.
+    pub show_redacted: Option<bool>,
+}
+
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub enum IssueStatus {

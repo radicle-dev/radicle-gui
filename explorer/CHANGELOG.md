@@ -41,19 +41,32 @@
   with `Retry-After`
 - **Meilisearch source mode**: `RADICLE_HTTPD_SOURCE=meilisearch` serves all
   derived data (listings, search, issues, patches, aliases, policies, inventory,
-  stats) from the six Meilisearch indexes radicle-search publishes; SQLite is
+  stats) from the seven Meilisearch indexes radicle-search publishes; SQLite is
   never opened. Default remains `sqlite` (unchanged behavior). `/info` reports
   the active source (`httpd.source`). Text search covers the first 10,000
   results in this mode: a request that reaches past them gets a 400. Listings
   have no such limit
 - **Breaking (config)**: `RADICLE_SEARCH_INDEX_NAME` is replaced by
   `RADICLE_SEARCH_INDEX_PREFIX` in both radicle-search and radicle-httpd
+- **Releases in Meilisearch mode**: the release counts, `/repos/{rid}/releases`
+  and `/repos/{rid}/releases/{id}` are served from the `releases` index in
+  Meilisearch mode, under the same `scope` and `showRedacted` rules as the
+  SQLite path
+- **Release search**: `GET /repos/{rid}/releases/search?q=` searches one repo's
+  releases by title, tag text, artifact name, URL or participant DID, and takes
+  `scope` and `showRedacted` like the list (index-backed, with a storage-walk
+  fallback in SQLite mode)
 
 ### radicle-search
 
 - **Six indexes**: radicle-search publishes six indexes (repos, issues, patches,
   nodes, policies, inventory) with issue/patch full-text fields and participant
   DIDs
+- **Releases index**: a seventh index, `releases`, holds release COBs with
+  tag/commit text, artifact names and URLs, participant DIDs, and whether a
+  delegate created the release and whether a trusted party redacted every
+  artifact. The repo index carries the release counts in the four buckets of
+  `cobs.releases`
 - **Repos without a project payload**: radicle-search indexes a public repo
   without a `xyz.radicle.project` payload, leaving out its name, description and
   default branch, so a Meilisearch-mode httpd lists and serves it like SQLite

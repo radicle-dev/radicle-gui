@@ -1,6 +1,6 @@
 mod job;
 #[cfg(feature = "artifacts")]
-mod releases;
+pub(crate) mod releases;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -63,6 +63,10 @@ pub fn router(ctx: Context) -> Router {
     #[cfg(feature = "artifacts")]
     let router = router
         .route("/repos/{rid}/releases", get(releases::list_handler))
+        .route(
+            "/repos/{rid}/releases/search",
+            get(releases::search_handler),
+        )
         .route("/repos/{rid}/releases/{id}", get(releases::get_handler));
 
     router
