@@ -4,6 +4,7 @@
 
   import { nodeRunning } from "@app/lib/events";
   import { invoke } from "@app/lib/invoke";
+  import { keyLabel } from "@app/lib/keyProfiles.svelte";
   import { describeMergeError } from "@app/lib/merge";
   import { disableHide, enableHide, hide } from "@app/lib/modal";
   import {
@@ -35,7 +36,9 @@
   const { rid, branch, delegate, status }: Props = $props();
 
   const nid = $derived(publicKeyFromDid(delegate.did));
-  const name = $derived(delegate.alias ?? formatOid(nid));
+  const name = $derived(
+    keyLabel(delegate.did, delegate.alias ?? formatOid(nid)),
+  );
   // The name `rad checkout` and `rad clone` give the remote of a delegate.
   const remote = $derived(delegate.alias ? `${delegate.alias}@${nid}` : nid);
   const count = $derived(status.dropped.length + status.more);

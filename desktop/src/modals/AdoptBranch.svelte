@@ -4,6 +4,7 @@
 
   import { nodeRunning } from "@app/lib/events";
   import { invoke } from "@app/lib/invoke";
+  import { keyLabel } from "@app/lib/keyProfiles.svelte";
   import { describeMergeError } from "@app/lib/merge";
   import { hide } from "@app/lib/modal";
   import {
@@ -31,7 +32,9 @@
   const { rid, branch, delegate, status }: Props = $props();
 
   const nid = $derived(publicKeyFromDid(delegate.did));
-  const name = $derived(delegate.alias ?? formatOid(nid));
+  const name = $derived(
+    keyLabel(delegate.did, delegate.alias ?? formatOid(nid)),
+  );
   const count = $derived(status.commits.length + status.more);
 
   async function adopt() {

@@ -3,12 +3,12 @@
   import type { Author } from "@bindings/cob/Author";
   import type { BranchState } from "@bindings/repo/BranchState";
 
-  import UserAvatar from "@radicle-gui/ui/components/UserAvatar.svelte";
-
+  import { keyLabel } from "@app/lib/keyProfiles.svelte";
   import * as router from "@app/lib/router";
   import { formatOid, pluralize, publicKeyFromDid } from "@app/lib/utils";
 
   import BranchAdopt from "@app/components/BranchAdopt.svelte";
+  import KeyAvatar from "@app/components/KeyAvatar.svelte";
 
   interface Props {
     baseRoute: SourceBaseRoute;
@@ -40,7 +40,10 @@
   }
 
   function name(author: Author): string {
-    return author.alias ?? formatOid(publicKeyFromDid(author.did));
+    return keyLabel(
+      author.did,
+      author.alias ?? formatOid(publicKeyFromDid(author.did)),
+    );
   }
 
   function names(authors: Author[]): string {
@@ -271,7 +274,7 @@
 {#snippet who(authors: Author[])}
   <span class="who">
     {#each authors as author (author.did)}
-      <UserAvatar nodeId={publicKeyFromDid(author.did)} styleWidth="1rem" />
+      <KeyAvatar nodeId={author.did} styleWidth="1rem" />
     {/each}
     {names(authors)}
   </span>
