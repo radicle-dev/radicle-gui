@@ -136,6 +136,7 @@
           <ReactionSelector
             placement="bottom-end"
             {reactions}
+            {currentUserNid}
             select={async ({ authors, emoji }) => {
               try {
                 await reactOnComment(authors, emoji);

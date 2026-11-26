@@ -326,6 +326,7 @@
           <ReactionSelector
             placement="top-end"
             {reactions}
+            {currentUserNid}
             select={async ({ authors, emoji }) => {
               try {
                 await reactOnComment(authors, emoji);
@@ -430,6 +431,7 @@
           <ReactionSelector
             placement="top-start"
             {reactions}
+            {currentUserNid}
             select={async ({ authors, emoji }) => {
               try {
                 await reactOnComment(authors, emoji);

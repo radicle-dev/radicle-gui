@@ -40,7 +40,7 @@
     cachedRepoSplitTreePath,
     cachedSearchAliases,
   } from "@app/lib/invoke";
-  import { profileName } from "@app/lib/keyProfiles.svelte";
+  import { personOf, profileName } from "@app/lib/keyProfiles.svelte";
   import { labs } from "@app/lib/labs";
   import type { Entity } from "@app/lib/mentions";
   import {
@@ -51,6 +51,7 @@
   } from "@app/lib/mentions";
   import type { MentionTrigger } from "@app/lib/mentionTrigger";
   import { findMentionTrigger } from "@app/lib/mentionTrigger";
+  import { listedByPerson } from "@app/lib/people";
   import { searchPeople } from "@app/lib/personSearch";
   import { portal } from "@app/lib/portal";
   import { projectsOf } from "@app/lib/projects";
@@ -120,6 +121,18 @@
     trigger !== undefined && trigger.start !== dismissedAt,
   );
   const open = $derived(focused && active && suggestions.length > 0);
+
+  // The suggestions, with the keys of one person next to each other. A
+  // person with two keys in the list gets one heading ("Eve Adams") and one
+  // row for each key. Picking a row mentions that one key. Suggestions that
+  // are not people (repos, issues, patches) are never grouped.
+  const listed = $derived(
+    listedByPerson(suggestions, suggestion =>
+      suggestion.nid === undefined
+        ? `item:${suggestion.key}`
+        : personOf(suggestion.nid),
+    ),
+  );
 
   $effect(() => {
     if (!textarea) return;
@@ -755,7 +768,7 @@
         return true;
       case "Enter":
       case "Tab": {
-        const suggestion = suggestions[activeIndex];
+        const suggestion = listed[activeIndex]?.item;
         if (!suggestion) return false;
         select(suggestion);
         return true;
@@ -808,6 +821,20 @@
   .suggestion.selected {
     background-color: var(--color-surface-subtle);
   }
+  /* A person's name above their keys. It is not a button and cannot be
+     picked. */
+  .suggestion-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.5rem 0.125rem;
+    color: var(--color-text-primary);
+    font: var(--txt-body-m-regular);
+  }
+  /* Indents a key row so that it lines up with the name in the heading. */
+  .suggestion.grouped {
+    padding-left: 2rem;
+  }
   .suggestion-primary {
     overflow: hidden;
     white-space: nowrap;
@@ -847,39 +874,59 @@
       event.preventDefault();
     }}>
     <div class="suggestions-scroll" bind:this={scrollEl}>
-      {#each suggestions as suggestion, index (suggestion.key)}
+      {#each listed as { item: suggestion, grouped, heading }, index (suggestion.key)}
         {@const name =
           suggestion.nid === undefined
             ? undefined
             : profileName(suggestion.nid)}
+        {#if heading && suggestion.nid}
+          <div class="suggestion-heading">
+            <KeyAvatar nodeId={suggestion.nid} styleWidth="1rem" />
+            <span class="suggestion-primary">{name}</span>
+          </div>
+        {/if}
         <button
           type="button"
           bind:this={rowElements[index]}
           class="suggestion"
+          class:grouped
           class:selected={index === activeIndex}
           onmouseenter={() => (activeIndex = index)}
           onmousedown={event => {
             event.preventDefault();
             select(suggestion);
           }}>
-          {#if suggestion.nid}
-            <KeyAvatar nodeId={suggestion.nid} styleWidth="1rem" />
-          {:else if suggestion.icon}
-            <span class="suggestion-icon">
-              <Icon name={suggestion.icon} />
+          {#if grouped}
+            <!-- The heading shows the person's name, so this row shows the
+                 key's alias. A key without an alias shows its shortened
+                 key. -->
+            <span class="suggestion-primary" class:mono={suggestion.mono}>
+              {suggestion.primary}
+            </span>
+          {:else}
+            {#if suggestion.nid}
+              <KeyAvatar nodeId={suggestion.nid} styleWidth="1rem" />
+            {:else if suggestion.icon}
+              <span class="suggestion-icon">
+                <Icon name={suggestion.icon} />
+              </span>
+            {/if}
+            <span
+              class="suggestion-primary"
+              class:mono={suggestion.mono && name === undefined}>
+              {name ?? suggestion.primary}
             </span>
           {/if}
-          <span
-            class="suggestion-primary"
-            class:mono={suggestion.mono && name === undefined}>
-            {name ?? suggestion.primary}
-          </span>
           {#if suggestion.badge}
             <span class="suggestion-badge txt-body-s-medium">
               {suggestion.badge}
             </span>
           {/if}
-          {#if suggestion.secondary}
+          {#if grouped}
+            {#if suggestion.alias !== undefined}
+              <span class="suggestion-secondary">{suggestion.secondary}</span>
+            {/if}
+          {:else if suggestion.secondary}
             <span class="suggestion-secondary">
               <!-- Typing matches the alias, so it stays in sight beside the
                    name that replaced it. -->

@@ -3,6 +3,9 @@ import type { Reviewer } from "@bindings/cob/patch/Reviewer";
 import type { Revision } from "@bindings/cob/patch/Revision";
 import type { Verdict } from "@bindings/cob/patch/Verdict";
 
+import type { PersonOf } from "@app/lib/people";
+import { byPerson, eachKeyAlone } from "@app/lib/people";
+
 // How a patch's reviews are summarised. Shared by the patch header and the
 // patch list so the two can't drift: both count the same things, order them the
 // same way and go outdated under the same rule.
@@ -44,16 +47,14 @@ export function entriesFromRevisions(
   );
 }
 
-/// Grouped by author so a person's reviews stay together, newest revision first
-/// within a group and across groups.
-export function orderReviews(entries: ReviewEntry[]): ReviewEntry[] {
-  const byAuthor = new Map<string, ReviewEntry[]>();
-  for (const entry of entries) {
-    const group = byAuthor.get(entry.author.did) ?? [];
-    group.push(entry);
-    byAuthor.set(entry.author.did, group);
-  }
-  return [...byAuthor.values()]
+/// Grouped by person so a person's reviews stay together, newest revision first
+/// within a group and across groups. `personOf` says whose a key is, by its
+/// DID; left out, every key is a person of its own.
+export function orderReviews(
+  entries: ReviewEntry[],
+  personOf: PersonOf = eachKeyAlone,
+): ReviewEntry[] {
+  return byPerson(entries, entry => entry.author.did, personOf)
     .map(group =>
       [...group].sort((a, b) => b.revisionNumber - a.revisionNumber),
     )
@@ -64,7 +65,10 @@ export function orderReviews(entries: ReviewEntry[]): ReviewEntry[] {
 export interface ReviewSummaryState {
   reviews: ReviewEntry[];
   /// People, not reviews — the avatar stack and the "N reviewers" wording.
-  /// Delegates first, so they survive the stack being truncated.
+  /// A person who reviewed from several keys is here once: as the first
+  /// delegate key of theirs in `reviews`, else as the key of their first
+  /// review. `delegate` is that key's. Delegates first, so they survive the
+  /// stack being truncated.
   authors: (Author & { delegate: boolean })[];
   hasReject: boolean;
   allAccept: boolean;
@@ -75,23 +79,32 @@ export interface ReviewSummaryState {
   /// Newest revision anyone has reviewed, which is what the outdated pill
   /// names ("· r1"). Zero when there are no reviews.
   latestReviewedRevision: number;
+  /// The number of delegate keys that reviewed. This counts keys and not
+  /// people, because a threshold counts each delegate key. A person who
+  /// reviewed from two delegate keys counts as two here and as one in
+  /// `authors`.
   delegateCount: number;
 }
 
 export function reviewSummary(
   entries: ReviewEntry[],
   revisionCount: number,
+  personOf: PersonOf = eachKeyAlone,
 ): ReviewSummaryState {
-  const reviews = orderReviews(entries);
+  const reviews = orderReviews(entries, personOf);
 
   const seen = new Map<string, Author & { delegate: boolean }>();
   for (const entry of reviews) {
-    const existing = seen.get(entry.author.did);
+    const person = personOf(entry.author.did);
+    const existing = seen.get(person);
     if (existing) {
-      // A person is a delegate or not; if any of their reviews says so, keep it.
-      existing.delegate ||= entry.delegate;
+      // Being a delegate is a key's, so a delegate key stands for the person
+      // before any other key of theirs.
+      if (!existing.delegate && entry.delegate) {
+        seen.set(person, { ...entry.author, delegate: true });
+      }
     } else {
-      seen.set(entry.author.did, { ...entry.author, delegate: entry.delegate });
+      seen.set(person, { ...entry.author, delegate: entry.delegate });
     }
   }
   const authors = [...seen.values()].sort(
@@ -116,7 +129,9 @@ export function reviewSummary(
       (max, r) => Math.max(max, r.revisionNumber),
       0,
     ),
-    delegateCount: authors.filter(a => a.delegate).length,
+    delegateCount: new Set(
+      reviews.filter(r => r.delegate).map(r => r.author.did),
+    ).size,
   };
 }
 
@@ -132,7 +147,9 @@ export function summaryTitle(state: ReviewSummaryState): string {
   const reviews = `${state.reviews.length} ${state.reviews.length === 1 ? "review" : "reviews"}`;
   const people = `${state.authors.length} ${state.authors.length === 1 ? "reviewer" : "reviewers"}`;
   const delegates =
-    state.delegateCount > 0 ? `, ${state.delegateCount} a delegate` : "";
+    state.delegateCount > 0
+      ? ` (${state.delegateCount} ${state.delegateCount === 1 ? "delegate key" : "delegate keys"})`
+      : "";
   const outdated = state.outdated
     ? ` — newest is of revision ${state.latestReviewedRevision}, so these may no longer apply`
     : "";

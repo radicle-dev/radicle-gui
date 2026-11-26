@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { patchContributions } from "@app/lib/patchContributions";
 
-import { author, comment, review, revision } from "./support/cobs";
+import { author, comment, onePerson, review, revision } from "./support/cobs";
 
 const alice = author("alice");
 const bob = author("bob");
@@ -51,5 +51,27 @@ test("counts nothing for someone who took no part", () => {
     revisionCount: 0,
     commentCount: 0,
     reviewCount: 0,
+  });
+});
+
+test("counts what the person did from another key too", () => {
+  expect(
+    patchContributions(revisions, alice.did, onePerson(alice, bob)),
+  ).toEqual({
+    revisionCount: 2,
+    commentCount: 5,
+    reviewCount: 3,
+  });
+});
+
+test("another person's work stays out of the count", () => {
+  const carol = author("carol");
+
+  expect(
+    patchContributions(revisions, alice.did, onePerson(alice, carol)),
+  ).toEqual({
+    revisionCount: 1,
+    commentCount: 2,
+    reviewCount: 1,
   });
 });

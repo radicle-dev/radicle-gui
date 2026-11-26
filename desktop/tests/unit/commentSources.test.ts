@@ -2,7 +2,14 @@ import { describe, expect, test } from "vitest";
 
 import { commentSourcesOf, STANDALONE_COMMENTS } from "@app/lib/commentSources";
 
-import { author, comment, location, review, revision } from "./support/cobs";
+import {
+  author,
+  comment,
+  location,
+  onePerson,
+  review,
+  revision,
+} from "./support/cobs";
 
 const alice = author("alice");
 const bob = author("bob");
@@ -94,5 +101,23 @@ describe("commentSourcesOf", () => {
     );
 
     expect(sources.map(s => s.id)).toEqual(["r1", STANDALONE_COMMENTS]);
+  });
+});
+
+test("a person who commented from two keys is in the standalone bucket once", () => {
+  const sources = commentSourcesOf(
+    revision({
+      discussion: [
+        comment({ id: "1", author: bob, location: code }),
+        comment({ id: "2", author: carol, location: code }),
+        comment({ id: "3", author: alice, location: code }),
+      ],
+    }),
+    onePerson(bob, alice),
+  );
+
+  expect(sources[0]).toMatchObject({
+    count: 3,
+    nids: ["z6Mkbob", "z6Mkcarol"],
   });
 });

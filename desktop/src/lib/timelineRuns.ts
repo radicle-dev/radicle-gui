@@ -2,6 +2,8 @@ import type { Author } from "@bindings/cob/Author";
 import type { Thread } from "@bindings/cob/thread/Thread";
 
 import type { ActivityItem } from "@app/lib/cobActivity";
+import type { PersonOf } from "@app/lib/people";
+import { eachKeyAlone } from "@app/lib/people";
 
 export type TimelineEntry<A> =
   | { kind: "thread"; key: string; timestamp: number; thread: Thread }
@@ -21,6 +23,9 @@ export type Run<A> =
   | {
       kind: "group";
       author: Author;
+      /// Every key the run's entries are by, `author` first. More than one
+      /// when the person acted from several keys.
+      keys: Author[];
       entries: ActivityEntry<A>[];
       repeatsAuthor: boolean;
     };
@@ -53,7 +58,9 @@ export function mergeTimeline<A>(
   ].sort((a, b) => a.timestamp - b.timestamp);
 }
 
-/// Groups consecutive activity by the same author under one heading.
+/// Groups consecutive activity by the same person under one heading.
+/// `personOf` says whose a key is, by its DID; left out, every key is a
+/// person of its own.
 ///
 /// A thread or a standalone entry breaks a run. A run only names its author
 /// when the run before it was someone else's (`repeatsAuthor` is false), so the
@@ -62,7 +69,10 @@ export function mergeTimeline<A>(
 export function timelineRuns<A>(
   timeline: TimelineEntry<A>[],
   authorOf: (data: A) => Author | undefined = () => undefined,
+  personOf: PersonOf = eachKeyAlone,
 ): Run<A>[] {
+  const same = (a: Author | undefined, b: Author | undefined) =>
+    a !== undefined && b !== undefined && personOf(a.did) === personOf(b.did);
   const entryAuthor = (entry: TimelineEntry<A>) =>
     entry.kind === "thread" ? entry.thread.root.author : authorOf(entry.data);
   const runAuthor = (run: Run<A>) => {
@@ -85,19 +95,24 @@ export function timelineRuns<A>(
       groupable &&
       author &&
       last &&
-      ((last.kind === "single" &&
-        entryAuthor(last.entry)?.did === author.did) ||
-        (last.kind === "group" && last.author.did === author.did))
+      ((last.kind === "single" && same(entryAuthor(last.entry), author)) ||
+        (last.kind === "group" && same(last.author, author)))
     ) {
       if (last.kind === "single") {
+        const first = entryAuthor(last.entry) ?? author;
+
         result[result.length - 1] = {
           kind: "group",
-          author,
+          author: first,
+          keys: first.did === author.did ? [first] : [first, author],
           entries: [last.entry, entry],
           repeatsAuthor: last.repeatsAuthor,
         };
       } else {
         last.entries.push(entry);
+        if (!last.keys.some(key => key.did === author.did)) {
+          last.keys.push(author);
+        }
       }
     } else {
       result.push({ kind: "single", entry, repeatsAuthor: false });
@@ -106,11 +121,7 @@ export function timelineRuns<A>(
   for (let i = 1; i < result.length; i++) {
     const run = result[i];
     if (run.kind === "thread") continue;
-    const previous = runAuthor(result[i - 1]);
-    const current = runAuthor(run);
-    run.repeatsAuthor = Boolean(
-      previous && current && previous.did === current.did,
-    );
+    run.repeatsAuthor = same(runAuthor(result[i - 1]), runAuthor(run));
   }
   return result;
 }

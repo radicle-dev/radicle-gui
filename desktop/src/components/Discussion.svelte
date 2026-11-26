@@ -13,6 +13,7 @@
 
   import partial from "lodash/partial";
 
+  import { personOf } from "@app/lib/keyProfiles.svelte";
   import * as roles from "@app/lib/roles";
   import { mergeTimeline, runKey, timelineRuns } from "@app/lib/timelineRuns";
   import { authorForNodeId } from "@app/lib/utils";
@@ -79,7 +80,11 @@
   let commentFormKey = $state(0);
 
   const runs = $derived(
-    timelineRuns(mergeTimeline(commentThreads, activityItems ?? []), authorOf),
+    timelineRuns(
+      mergeTimeline(commentThreads, activityItems ?? []),
+      authorOf,
+      personOf,
+    ),
   );
 
   $effect(() => {
@@ -208,6 +213,7 @@
             <div class="run-header">
               <NodeId
                 {...authorForNodeId(run.author)}
+                otherKeys={run.keys.slice(1)}
                 styleFont="var(--txt-body-m-medium)" />
             </div>
           {/if}

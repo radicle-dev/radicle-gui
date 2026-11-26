@@ -1,5 +1,6 @@
 import type { KeyProfiles } from "@bindings/actor/KeyProfiles";
 import type { ShownProfile } from "@bindings/actor/ShownProfile";
+import type { Author } from "@bindings/cob/Author";
 import type { NamedKey } from "@bindings/cob/NamedKey";
 import type { Query } from "@radicle-gui/ui/lib/query.svelte";
 
@@ -8,6 +9,7 @@ import { createQuery } from "@radicle-gui/ui/lib/query.svelte";
 import { keyProfiles } from "@app/lib/cobQueries";
 import { labs } from "@app/lib/labs";
 import { matchesName } from "@app/lib/nameMatch";
+import { byPerson } from "@app/lib/people";
 import { queryClient } from "@app/lib/query";
 import { didFromPublicKey, publicKeyFromDid, truncateId } from "@app/lib/utils";
 
@@ -48,6 +50,38 @@ export function profileOf(key: string): ShownProfile | undefined {
 // then shows the alias.
 export function profileName(key: string): string | undefined {
   return profileOf(key)?.profile.displayName;
+}
+
+// The person `key` (a public key or its DID) is: the ID of the profile it
+// shows as, else its own DID. Two keys with the same answer belong to
+// one person; a key that shows as no profile is a person of its own.
+export function personOf(key: string): string {
+  return profileOf(key)?.rid ?? didFromPublicKey(publicKeyFromDid(key));
+}
+
+// Every key of the person `key` (a public key or its DID) is, by DID, `key`'s
+// own among them: the keys that show as the same profile. Empty when `key`
+// shows as no profile. Read from the cache without waiting; walks every key
+// that shows as a profile.
+export function keysOf(key: string): string[] {
+  const rid = profileOf(key)?.rid;
+  const { data } = query.current;
+  if (rid === undefined || data === undefined) return [];
+
+  return Object.entries(data.keys).flatMap(([did, bound]) =>
+    bound === rid ? [did] : [],
+  );
+}
+
+// `authors` with the keys of one person together, people and their keys in
+// the order first seen. A key listed twice is kept once.
+export function peopleOf(authors: Author[]): Author[][] {
+  const once = authors.filter(
+    (author, index) =>
+      authors.findIndex(other => other.did === author.did) === index,
+  );
+
+  return byPerson(once, author => author.did, personOf);
 }
 
 // The most keys `keysNamed` returns: more than a list of suggestions shows.

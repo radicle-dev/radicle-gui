@@ -64,11 +64,11 @@
       {#if change.type === "delegateAdded"}
         <span class="icon added"><Icon name="plus" /></span>
         <span class="label">Added delegate</span>
-        <NodeId {...authorForNodeId(change.delegate)} />
+        <NodeId {...authorForNodeId(change.delegate)} perKey />
       {:else if change.type === "delegateRemoved"}
         <span class="icon removed"><Icon name="minus" /></span>
         <span class="label">Removed delegate</span>
-        <NodeId {...authorForNodeId(change.delegate)} />
+        <NodeId {...authorForNodeId(change.delegate)} perKey />
       {:else if change.type === "thresholdChanged"}
         <span class="icon neutral"><Icon name="badge" /></span>
         <span class="label">Threshold</span>
@@ -78,11 +78,11 @@
       {:else if change.type === "allowAdded"}
         <span class="icon added"><Icon name="plus" /></span>
         <span class="label">Allowed to view</span>
-        <NodeId {...authorForNodeId(change.peer)} />
+        <NodeId {...authorForNodeId(change.peer)} perKey />
       {:else if change.type === "allowRemoved"}
         <span class="icon removed"><Icon name="minus" /></span>
         <span class="label">No longer allowed to view</span>
-        <NodeId {...authorForNodeId(change.peer)} />
+        <NodeId {...authorForNodeId(change.peer)} perKey />
       {:else if change.type === "visibilityChanged"}
         <span class="icon neutral"><Icon name="eye" /></span>
         <span class="label">Visibility</span>

@@ -1,5 +1,7 @@
 import type { Revision } from "@bindings/cob/patch/Revision";
 
+import type { PersonOf } from "@app/lib/people";
+import { byPerson, eachKeyAlone } from "@app/lib/people";
 import { publicKeyFromDid } from "@app/lib/utils";
 
 /// Identifies the bucket of code comments that belong to no review, so the
@@ -18,7 +20,13 @@ export interface CommentSource {
   nids: string[];
 }
 
-export function commentSourcesOf(revision: Revision): CommentSource[] {
+// `personOf` says whose a key is, so that a person who commented from several
+// keys is in `nids` once, as the key of their first comment. Left out,
+// every key is a person of its own.
+export function commentSourcesOf(
+  revision: Revision,
+  personOf: PersonOf = eachKeyAlone,
+): CommentSource[] {
   const sources: CommentSource[] = [];
   for (const review of revision.reviews ?? []) {
     const count = (review.comments ?? []).filter(
@@ -44,7 +52,9 @@ export function commentSourcesOf(revision: Revision): CommentSource[] {
       id: STANDALONE_COMMENTS,
       name: "Not part of a review",
       count: standalone.length,
-      nids: [...new Set(standalone.map(c => publicKeyFromDid(c.author.did)))],
+      nids: byPerson(standalone, c => c.author.did, personOf).map(([first]) =>
+        publicKeyFromDid(first.author.did),
+      ),
     });
   }
   return sources;

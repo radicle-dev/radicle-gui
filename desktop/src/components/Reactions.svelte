@@ -2,8 +2,13 @@
   import type { Author } from "@bindings/cob/Author";
   import type { Reaction } from "@bindings/cob/Reaction";
 
-  import { authorName } from "@app/lib/keyProfiles.svelte";
-  import { emojiToTwemoji, publicKeyFromDid } from "@app/lib/utils";
+  import { authorName, peopleOf, personOf } from "@app/lib/keyProfiles.svelte";
+  import {
+    elsewhereHint,
+    onlyElsewhere,
+    ownReaction,
+  } from "@app/lib/reactions";
+  import { emojiToTwemoji } from "@app/lib/utils";
 
   interface Props {
     reactions: Reaction[];
@@ -13,26 +18,50 @@
 
   const { reactions, currentUserNid, handleReaction }: Props = $props();
 
+  // A person who reacted from several keys is named and counted once.
   function authorsToTooltip(authors: Author[]) {
-    return authors.map(authorName).join("\n");
+    return peopleOf(authors)
+      .map(([first]) => authorName(first))
+      .join("\n");
   }
 
+  function own(authors: Author[]) {
+    return ownReaction(authors, currentUserNid, personOf);
+  }
+
+  // Returns true if the user reacted, from this device's key or from
+  // another key of theirs.
   function isMine(authors: Author[]) {
-    if (!currentUserNid) return false;
-    return authors.some(a => publicKeyFromDid(a.did) === currentUserNid);
+    const { here, elsewhere } = own(authors);
+
+    return here || elsewhere.length > 0;
   }
 
-  function formatAuthor(a: Author) {
-    const pk = publicKeyFromDid(a.did);
-    if (currentUserNid && pk === currentUserNid) {
-      return "You";
+  function title(authors: Author[]) {
+    const mine = own(authors);
+
+    if (!handleReaction) return authorsToTooltip(authors);
+    // A click removes only the reaction from this device's key. If another
+    // key of the user left the same reaction, the tooltip says it stays.
+    if (mine.here && mine.elsewhere.length > 0) {
+      return `Remove this device's reaction. The one from ${mine.elsewhere.join(", ")} stays.`;
     }
-    return authorName(a);
+    if (mine.here) return "Remove reaction";
+    if (onlyElsewhere(mine)) {
+      return `${elsewhereHint(mine)}\n\n${authorsToTooltip(authors)}`;
+    }
+
+    return authorsToTooltip(authors);
+  }
+
+  function formatPerson(keys: Author[]) {
+    return isMine(keys) ? "You" : authorName(keys[0]);
   }
 
   function formatAuthors(authors: Author[]) {
-    if (authors.length > 3) return `${authors.length}`;
-    return authors.map(formatAuthor).join(", ");
+    const people = peopleOf(authors);
+    if (people.length > 3) return `${people.length}`;
+    return people.map(formatPerson).join(", ");
   }
 </script>
 
@@ -87,19 +116,16 @@
 
 <div class="reactions">
   {#each reactions as { emoji, authors }}
+    {@const react = onlyElsewhere(own(authors)) ? undefined : handleReaction}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
-      role={handleReaction ? "button" : undefined}
-      tabindex={handleReaction ? 0 : undefined}
-      title={isMine(authors) && handleReaction
-        ? "Remove reaction"
-        : authorsToTooltip(authors)}
+      role={react ? "button" : undefined}
+      tabindex={react ? 0 : undefined}
+      title={title(authors)}
       class="reaction txt-body-s-regular"
-      class:interactive={handleReaction}
+      class:interactive={react}
       class:mine={isMine(authors)}
-      onclick={handleReaction
-        ? () => handleReaction(authors, emoji)
-        : undefined}>
+      onclick={react ? () => react(authors, emoji) : undefined}>
       <span>{@html emojiToTwemoji(emoji, ["21a9"])}</span>
       <span class="count">{formatAuthors(authors)}</span>
     </div>

@@ -14,8 +14,10 @@
   import { nodeRunning } from "@app/lib/events";
   import { invoke } from "@app/lib/invoke";
   import { issueTimeline } from "@app/lib/issueTimeline";
+  import { personOf } from "@app/lib/keyProfiles.svelte";
   import { show } from "@app/lib/modal";
   import { queryClient } from "@app/lib/query";
+  import { onlyElsewhere, ownReaction } from "@app/lib/reactions";
   import * as roles from "@app/lib/roles";
   import * as router from "@app/lib/router";
   import {
@@ -206,6 +208,10 @@
     authors: Author[],
     reaction: string,
   ) {
+    // Does nothing if the user reacted from another key of theirs. This key
+    // cannot remove that reaction, and adding its own would show nothing new.
+    if (onlyElsewhere(ownReaction(authors, config.publicKey, personOf))) return;
+
     try {
       await invoke("edit_issue", {
         rid: repo.rid,

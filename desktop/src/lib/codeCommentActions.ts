@@ -3,6 +3,9 @@ import type { Embed } from "@bindings/cob/thread/Embed";
 
 import { draftReviewStorage } from "@app/lib/draftReviewStorage";
 import { invoke } from "@app/lib/invoke";
+import type { PersonOf } from "@app/lib/people";
+import { eachKeyAlone } from "@app/lib/people";
+import { onlyElsewhere, ownReaction } from "@app/lib/reactions";
 import { publicKeyFromDid } from "@app/lib/utils";
 
 // Which object a code comment hangs off. Editing, deleting, resolving and
@@ -21,6 +24,9 @@ export interface CommentActionsContext {
   // case the action is skipped rather than sent with a guessed target.
   ownerOf: (commentId: string) => CommentOwner | undefined;
   reload: () => Promise<void>;
+  // Returns the person a key belongs to, by the key's DID. If left out,
+  // every key counts as its own person.
+  personOf?: PersonOf;
 }
 
 export interface CommentActions {
@@ -40,6 +46,7 @@ export interface CommentActions {
 
 export function commentActions(ctx: CommentActionsContext): CommentActions {
   const { rid, patchId, publicKey, announce, ownerOf, reload } = ctx;
+  const personOf = ctx.personOf ?? eachKeyAlone;
   const opts = { announce };
 
   async function run(
@@ -122,6 +129,12 @@ export function commentActions(ctx: CommentActionsContext): CommentActions {
     async reactOnComment(commentId, authors, reaction) {
       const owner = ownerOf(commentId);
       if (!owner || owner.kind === "draft") return;
+
+      // Does nothing if the user reacted from another key of theirs. This
+      // key cannot remove that reaction, and adding its own would show
+      // nothing new.
+      if (onlyElsewhere(ownReaction(authors, publicKey, personOf))) return;
+
       const active = !authors.find(
         ({ did }) => publicKeyFromDid(did) === publicKey,
       );

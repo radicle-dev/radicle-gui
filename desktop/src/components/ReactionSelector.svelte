@@ -2,6 +2,12 @@
   import type { Reaction } from "@bindings/cob/Reaction";
   import type { Placement } from "@floating-ui/dom";
 
+  import { personOf } from "@app/lib/keyProfiles.svelte";
+  import {
+    elsewhereHint,
+    onlyElsewhere,
+    ownReaction,
+  } from "@app/lib/reactions";
   import { twemoji } from "@app/lib/utils";
 
   import Icon from "@app/components/Icon.svelte";
@@ -10,10 +16,14 @@
   interface Props {
     reactions?: Reaction[];
     placement?: Placement;
+    // The key of this device. Used to find reactions the user left from
+    // another key of theirs. Those emojis are blocked, because picking one
+    // would do nothing.
+    currentUserNid?: string;
     select: (reaction: Reaction) => Promise<void>;
   }
 
-  const { reactions, placement, select }: Props = $props();
+  const { reactions, placement, currentUserNid, select }: Props = $props();
 
   const availableReactions = ["👍", "👎", "😄", "🎉", "🙁", "🚀", "👀"];
 </script>
@@ -41,6 +51,11 @@
   button.active {
     background-color: var(--color-surface-subtle);
   }
+
+  button.blocked {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
 </style>
 
 <Popover {placement} popoverPadding="0">
@@ -62,11 +77,24 @@
           {@const lookedUpReaction = reactions?.find(
             ({ emoji }) => emoji === reaction,
           )}
+          {@const own = ownReaction(
+            lookedUpReaction?.authors ?? [],
+            currentUserNid,
+            personOf,
+          )}
+          {@const blocked = onlyElsewhere(own)}
+          <!-- Marked as blocked and not disabled, because a disabled button
+               shows no tooltip. -->
           <button
             use:twemoji={{ exclude: ["21a9"] }}
             class:active={Boolean(lookedUpReaction)}
-            onclick={() =>
-              select(lookedUpReaction || { emoji: reaction, authors: [] })}>
+            class:blocked
+            aria-disabled={blocked}
+            title={blocked ? elsewhereHint(own) : undefined}
+            onclick={() => {
+              if (blocked) return;
+              void select(lookedUpReaction || { emoji: reaction, authors: [] });
+            }}>
             {reaction}
           </button>
         {/each}

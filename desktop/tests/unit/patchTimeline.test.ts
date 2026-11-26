@@ -15,7 +15,14 @@ import {
   patchTimeline,
 } from "@app/lib/patchTimeline";
 
-import { author, comment, location, revision, thread } from "./support/cobs";
+import {
+  author,
+  comment,
+  location,
+  onePerson,
+  revision,
+  thread,
+} from "./support/cobs";
 
 const alice = author("alice");
 const bob = author("bob");
@@ -520,5 +527,37 @@ describe("merges", () => {
         ["m1", { revision: "r1", mine: "r2" }],
       ]);
     });
+  });
+});
+
+describe("older revisions of a person with two keys", () => {
+  const activity = [
+    revisionOp("r1", 1, alice),
+    revisionOp("r2", 2, bob),
+    revisionOp("r3", 3, alice),
+  ];
+  const input = {
+    activity,
+    revisions: ["r1", "r2", "r3"].map(id => revision({ id })),
+    commitsByRevision: {},
+    threadsByReview: new Map(),
+    discussionThreadsByReview: new Map(),
+    expandedRevisionRuns: {},
+  };
+
+  test("fold as one author's, named as the first key", () => {
+    const items = patchTimeline({ ...input, personOf: onePerson(alice, bob) });
+
+    expect(shape(items)).toEqual(["opened", "older(2)", "revision:r3"]);
+    expect(items[1].data).toMatchObject({ author: alice });
+  });
+
+  test("do not fold when nothing says whose the keys are", () => {
+    expect(shape(patchTimeline(input))).toEqual([
+      "opened",
+      "revision:r1",
+      "revision:r2",
+      "revision:r3",
+    ]);
   });
 });

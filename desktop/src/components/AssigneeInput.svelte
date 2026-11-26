@@ -11,7 +11,12 @@
   import { positionInputPopover } from "@app/lib/inputPopover";
   import { parseAssignee } from "@app/lib/inputValidation";
   import { invoke } from "@app/lib/invoke";
-  import { authorName, profileName } from "@app/lib/keyProfiles.svelte";
+  import {
+    authorName,
+    personOf,
+    profileName,
+  } from "@app/lib/keyProfiles.svelte";
+  import { listedByPerson } from "@app/lib/people";
   import { searchPeople } from "@app/lib/personSearch";
   import { portal } from "@app/lib/portal";
   import {
@@ -63,6 +68,23 @@
   let anchorEl: HTMLDivElement | undefined = $state();
   let floatingEl: HTMLDivElement | undefined = $state();
   const rowElements: (HTMLButtonElement | undefined)[] = [];
+
+  // The suggestions, with the keys of one person next to each other. A
+  // person with two keys in the list gets one heading ("Eve Adams") and one
+  // row for each key. Picking a row assigns that one key.
+  const listed = $derived(
+    listedByPerson(suggestions, suggestion => personOf(suggestion.did)),
+  );
+
+  // Returns true if another assignee is a key of the same person. The two
+  // chips then show the key's alias too: "Eve Adams · laptop".
+  function sharesPerson(assignee: Author): boolean {
+    return updatedAssignees.some(
+      other =>
+        other.did !== assignee.did &&
+        personOf(other.did) === personOf(assignee.did),
+    );
+  }
 
   const searching = $derived(
     showInput && focused && !dismissed && parsed.did === undefined,
@@ -153,7 +175,7 @@
         return true;
       case "Enter":
       case "Tab": {
-        const suggestion = suggestions[activeIndex];
+        const suggestion = listed[activeIndex]?.item;
         if (!suggestion) return false;
         selectSuggestion(suggestion);
         return true;
@@ -245,6 +267,20 @@
   .suggestion.selected {
     background-color: var(--color-surface-subtle);
   }
+  /* A person's name above their keys. It is not a button and cannot be
+     picked. */
+  .suggestion-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.5rem 0.125rem;
+    color: var(--color-text-primary);
+    font: var(--txt-body-m-regular);
+  }
+  /* Indents a key row so that it lines up with the name in the heading. */
+  .suggestion.grouped {
+    padding-left: 2rem;
+  }
   .suggestion-primary {
     overflow: hidden;
     white-space: nowrap;
@@ -306,6 +342,7 @@
       <span style:color="var(--color-text-secondary)">
         <NodeId
           {...authorForNodeId(assignee)}
+          perKey={sharesPerson(assignee)}
           cardPlacement="top-start"
           cardOffset={12} />
       </span>
@@ -343,37 +380,61 @@
                 <Icon name="warning" />{validationMessage}
               </div>
             {/if}
-            {#each suggestions as suggestion, index (suggestion.did)}
+            {#each listed as { item: suggestion, grouped, heading }, index (suggestion.did)}
               {@const nid = publicKeyFromDid(suggestion.did)}
               {@const name = profileName(nid)}
+              {#if heading}
+                <div class="suggestion-heading">
+                  <KeyAvatar nodeId={nid} styleWidth="1rem" />
+                  <span class="suggestion-primary">{name}</span>
+                </div>
+              {/if}
               <button
                 type="button"
                 bind:this={rowElements[index]}
                 class="suggestion"
+                class:grouped
                 class:selected={index === activeIndex}
                 onmouseenter={() => (activeIndex = index)}
                 onmousedown={event => {
                   event.preventDefault();
                   selectSuggestion(suggestion);
                 }}>
-                <KeyAvatar nodeId={nid} styleWidth="1rem" />
-                <span
-                  class="suggestion-primary"
-                  class:mono={name === undefined &&
-                    suggestion.alias === undefined}>
-                  {authorName(suggestion)}
-                </span>
+                {#if grouped}
+                  <!-- The heading shows the person's name, so this row
+                       shows the key's alias. A key without an alias shows
+                       its shortened key. -->
+                  <span
+                    class="suggestion-primary"
+                    class:mono={suggestion.alias === undefined}>
+                    {suggestion.alias ?? truncateId(nid)}
+                  </span>
+                {:else}
+                  <KeyAvatar nodeId={nid} styleWidth="1rem" />
+                  <span
+                    class="suggestion-primary"
+                    class:mono={name === undefined &&
+                      suggestion.alias === undefined}>
+                    {authorName(suggestion)}
+                  </span>
+                {/if}
                 {#if suggestion.badge}
                   <span class="suggestion-badge txt-body-s-medium">
                     {suggestion.badge}
                   </span>
                 {/if}
-                <span class="suggestion-secondary">
-                  {#if name !== undefined && suggestion.alias !== undefined}
-                    {suggestion.alias} ·
+                {#if grouped}
+                  {#if suggestion.alias !== undefined}
+                    <span class="suggestion-secondary">{truncateId(nid)}</span>
                   {/if}
-                  {truncateId(nid)}
-                </span>
+                {:else}
+                  <span class="suggestion-secondary">
+                    {#if name !== undefined && suggestion.alias !== undefined}
+                      {suggestion.alias} ·
+                    {/if}
+                    {truncateId(nid)}
+                  </span>
+                {/if}
               </button>
             {:else}
               {#if noMatches}
@@ -418,6 +479,7 @@
             (removeToggles[assignee.did] = !removeToggles[assignee.did])}>
           <NodeId
             {...authorForNodeId(assignee)}
+            perKey={sharesPerson(assignee)}
             cardPlacement="top-start"
             cardOffset={12} />
           {#if removeToggles[assignee.did]}
@@ -429,6 +491,7 @@
       {#each updatedAssignees as assignee}
         <NodeId
           {...authorForNodeId(assignee)}
+          perKey={sharesPerson(assignee)}
           cardPlacement="top-start"
           cardOffset={12} />
       {/each}

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CommentOwner } from "@app/lib/codeCommentActions";
 import { commentActions } from "@app/lib/codeCommentActions";
 
-import { author } from "./support/cobs";
+import { author, onePerson } from "./support/cobs";
 
 const { invoke, draftReviewStorage } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -155,6 +155,24 @@ describe("reactOnComment", () => {
       reaction: "🚀",
       active,
     });
+  });
+
+  test("does nothing when only another key of the viewer reacted", async () => {
+    const phone = author("phone");
+    const mine = commentActions({
+      rid: "rad:z1",
+      patchId: "patch-1",
+      publicKey: me.did.replace("did:key:", ""),
+      announce: false,
+      ownerOf: id => owners[id],
+      reload,
+      personOf: onePerson(me, phone),
+    });
+
+    await mine.reactOnComment("r", [other, phone], "🚀");
+
+    expect(invoke).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
   });
 
   test("reacts on a revision comment", async () => {

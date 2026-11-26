@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Author } from "@bindings/cob/Author";
 
+  import { peopleOf } from "@app/lib/keyProfiles.svelte";
   import { authorForNodeId } from "@app/lib/utils";
 
   import NodeId from "@app/components/NodeId.svelte";
@@ -12,11 +13,19 @@
 
   const { people, avatarSize = undefined }: Props = $props();
 
+  // One avatar for each person: the keys of one person share a face, and
+  // its card lists them.
+  const shown = $derived(peopleOf(people));
+
   // The cards are portaled out of the stack, so moving onto one ends the
-  // stack's hover. Keep it fanned out while any card is still open.
+  // stack's hover. Keep it fanned out while any card is still open. Only the
+  // avatars shown count: one that regrouping took away never reports its
+  // card closed.
   let hovered = $state(false);
   const cardsOpen: Record<string, boolean> = $state({});
-  const fanned = $derived(hovered || Object.values(cardsOpen).some(Boolean));
+  const fanned = $derived(
+    hovered || shown.some(([person]) => cardsOpen[person.did]),
+  );
 </script>
 
 <style>
@@ -47,10 +56,11 @@
   class:fanned
   onmouseenter={() => (hovered = true)}
   onmouseleave={() => (hovered = false)}>
-  {#each people as person, index (person.did)}
-    <div class="avatar" style:z-index={people.length - index}>
+  {#each shown as [person, ...otherKeys], index (person.did)}
+    <div class="avatar" style:z-index={shown.length - index}>
       <NodeId
         {...authorForNodeId(person)}
+        {otherKeys}
         avatarOnly
         {avatarSize}
         oncardtoggle={expanded => (cardsOpen[person.did] = expanded)} />

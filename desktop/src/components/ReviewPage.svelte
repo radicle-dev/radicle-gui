@@ -38,6 +38,7 @@
     getDiffText,
     invoke,
   } from "@app/lib/invoke";
+  import { personOf } from "@app/lib/keyProfiles.svelte";
   import type { CommentAnchor } from "@app/lib/pierreComments";
   import * as roles from "@app/lib/roles";
   import { push } from "@app/lib/router";
@@ -348,6 +349,7 @@
       announce: $nodeRunning && $announce,
       ownerOf,
       reload: loadPatch,
+      personOf,
     }),
   );
 

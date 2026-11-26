@@ -11,7 +11,7 @@ import {
 } from "@app/lib/revisionList";
 import type { RevisionListSettings } from "@app/lib/revisionListSettings";
 
-import { author, revision } from "./support/cobs";
+import { author, onePerson, revision } from "./support/cobs";
 
 const alice = author("alice");
 const bob = author("bob");
@@ -186,5 +186,22 @@ describe("autoSelectedCommit", () => {
     expect(
       autoSelectedCommit([c("1"), c("2")], "b..h", "b..h", undefined),
     ).toBeUndefined();
+  });
+});
+
+describe("orderRevisions for a person with two keys", () => {
+  const grouped = settings({ groupByAuthor: true });
+
+  test("groups the revisions of both keys as one author's", () => {
+    expect(
+      ids(orderRevisions(revisions, carol.did, grouped, onePerson(alice, bob))),
+    ).toEqual(["c1", "a1", "b1", "a2", "b2"]);
+  });
+
+  // The group's first revision is from the key that did not open the patch.
+  test("puts the patch author's group first when another key of theirs pushed first", () => {
+    expect(
+      ids(orderRevisions(revisions, carol.did, grouped, onePerson(bob, carol))),
+    ).toEqual(["b1", "c1", "b2", "a1", "a2"]);
   });
 });

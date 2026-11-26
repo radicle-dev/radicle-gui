@@ -145,7 +145,7 @@
     <div class="delegates">
       {#each doc.delegates as delegate (delegate.did)}
         <div class="delegate-chip">
-          <NodeId {...authorForNodeId(delegate)} />
+          <NodeId {...authorForNodeId(delegate)} perKey />
         </div>
       {/each}
     </div>
@@ -166,7 +166,7 @@
         <span class="field-label">Also visible to</span>
         <span class="field-value inline-list">
           {#each doc.visibility.allow as peer (peer.did)}
-            <NodeId {...authorForNodeId(peer)} />
+            <NodeId {...authorForNodeId(peer)} perKey />
           {/each}
         </span>
       {/if}
@@ -213,7 +213,7 @@
               </span>
             {:else if rule.allow.dids.length === 1}
               <span>Canonical as published by</span>
-              <NodeId {...authorForNodeId(rule.allow.dids[0])} />
+              <NodeId {...authorForNodeId(rule.allow.dids[0])} perKey />
             {:else}
               <span>
                 Canonical once {rule.threshold} of these
@@ -221,7 +221,7 @@
                 {rule.threshold === 1 ? "agrees" : "agree"}:
               </span>
               {#each rule.allow.dids as peer (peer.did)}
-                <NodeId {...authorForNodeId(peer)} />
+                <NodeId {...authorForNodeId(peer)} perKey />
               {/each}
             {/if}
           </div>

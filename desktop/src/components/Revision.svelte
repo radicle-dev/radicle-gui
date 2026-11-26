@@ -34,6 +34,7 @@
     cachedListCommits,
     invoke,
   } from "@app/lib/invoke";
+  import { personOf } from "@app/lib/keyProfiles.svelte";
   import { motion } from "@app/lib/motion";
   import type { PatchActivityData } from "@app/lib/patchTimeline";
   import {
@@ -41,6 +42,7 @@
     awaitedMerges,
     patchTimeline,
   } from "@app/lib/patchTimeline";
+  import { onlyElsewhere, ownReaction } from "@app/lib/reactions";
   import { revisionRange } from "@app/lib/revisionCompare";
   import {
     groupCommitsByAuthor,
@@ -461,6 +463,7 @@
       announce: $nodeRunning && $announce,
       ownerOf,
       reload: loadPatch,
+      personOf,
     }),
   );
 
@@ -606,6 +609,7 @@
       threadsByReview,
       discussionThreadsByReview,
       expandedRevisionRuns,
+      personOf,
     }),
   );
   const adoptable = $derived(
@@ -729,6 +733,10 @@
   }
 
   async function reactOnRevision(authors: Author[], reaction: string) {
+    // Does nothing if the user reacted from another key of theirs. This key
+    // cannot remove that reaction, and adding its own would show nothing new.
+    if (onlyElsewhere(ownReaction(authors, config.publicKey, personOf))) return;
+
     try {
       await invoke("edit_patch", {
         rid: rid,
@@ -1155,6 +1163,7 @@
           <ReactionSelector
             placement="bottom-end"
             reactions={revision.reactions ?? []}
+            currentUserNid={config.publicKey}
             select={async ({ authors, emoji }) => {
               try {
                 await reactOnRevision(authors, emoji);
