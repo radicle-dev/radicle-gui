@@ -134,7 +134,7 @@ test("a contributor's branch can be browsed", async ({ page, peerManager }) => {
   await page.goto(`/repos/${rid}/home`);
   await expect(page.getByText("Welcome to the docs.")).toBeVisible();
 
-  await page.getByTitle("Change branch or tag").click();
+  await page.getByRole("button", { name: "Change branch or tag" }).click();
   await page.getByPlaceholder("Filter branches").fill("friendlier");
   await page
     .getByRole("link", { name: /friendlier/ })

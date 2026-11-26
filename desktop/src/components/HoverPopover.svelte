@@ -19,6 +19,9 @@
     offset?: number;
     stylePadding?: string;
     toggle: Snippet;
+    // The trigger sits inside another control, such as a button: it takes no
+    // focus of its own, and clicks on it reach that control.
+    nested?: boolean;
   }
 
   const {
@@ -27,6 +30,7 @@
     offset: offsetPx = 4,
     stylePadding = "0.5rem 1rem",
     toggle,
+    nested = false,
   }: Props = $props();
 
   let visible: boolean = $state(false);
@@ -145,15 +149,19 @@
   onmouseleave={leave}
   onfocusin={focus}
   onfocusout={blur}>
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div
-    role="button"
-    tabindex="0"
-    onclick={e => {
-      e.stopPropagation();
-    }}>
+  {#if nested}
     {@render toggle()}
-  </div>
+  {:else}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div
+      role="button"
+      tabindex="0"
+      onclick={e => {
+        e.stopPropagation();
+      }}>
+      {@render toggle()}
+    </div>
+  {/if}
 
   {#if visible}
     <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -4,6 +4,7 @@
   import type { Tag } from "@bindings/repo/Tag";
 
   import UserAvatar from "@radicle-gui/ui/components/UserAvatar.svelte";
+  import { tick } from "svelte";
 
   import { sortedTags } from "@app/lib/refs";
   import * as router from "@app/lib/router";
@@ -28,6 +29,24 @@
   // user can collapse/expand it freely after that without being overridden.
   // svelte-ignore state_referenced_locally
   let expanded = $state(selected);
+
+  const rows: Record<string, HTMLAnchorElement> = {};
+
+  // A peer that becomes selected while the list is open, e.g. from a link
+  // elsewhere, expands and focuses its selected ref.
+  // svelte-ignore state_referenced_locally
+  let wasSelected = selected;
+  $effect(() => {
+    if (selected && !wasSelected) {
+      expanded = true;
+      void tick().then(() => {
+        const row = revision !== undefined ? rows[revision] : undefined;
+        row?.focus();
+        row?.scrollIntoView({ block: "nearest" });
+      });
+    }
+    wasSelected = selected;
+  });
 
   const refEntries = $derived.by<{ name: string; oid: string; tag?: Tag }[]>(
     () => {
@@ -157,6 +176,7 @@
   {#if refEntries.length > 0}
     {#each refEntries as { name, oid, tag } (name)}
       <a
+        bind:this={rows[name]}
         class="ref-row"
         class:selected={selected && revision === name}
         href={routeFor(name)}

@@ -11,6 +11,7 @@
   import * as router from "@app/lib/router";
   import { formatOid, truncateId } from "@app/lib/utils";
 
+  import BranchStateBadge from "@app/components/BranchStateBadge.svelte";
   import Button from "@app/components/Button.svelte";
   import Icon from "@app/components/Icon.svelte";
   import PeerEntry from "@app/components/PeerSelector/Peer.svelte";
@@ -58,6 +59,14 @@
 
   const refType = $derived(
     selectedRefType(revision, selectedPeer, refs?.canonical, defaultBranch),
+  );
+
+  // The canonical branch shown, if any: a peer's branch, a tag or a commit
+  // has no state among the delegates.
+  const canonicalBranch = $derived(
+    peer === undefined && refType === "branch"
+      ? (revision ?? defaultBranch)
+      : undefined,
   );
 
   const peersWithBranches = $derived(
@@ -374,7 +383,7 @@
       variant="ghost"
       styleHeight="1.75rem"
       onclick={toggleFn}
-      title="Change branch or tag">
+      ariaLabel="Change branch or tag">
       <div class="trigger-content">
         {#if displayPeer}
           <span class="trigger-peer">
@@ -402,6 +411,12 @@
         </div>
         {#if peer === undefined}
           <span class="canonical-badge">Canonical</span>
+        {/if}
+        {#if canonicalBranch !== undefined}
+          <BranchStateBadge
+            {baseRoute}
+            rid={repo.rid}
+            branch={canonicalBranch} />
         {/if}
         <Icon name="chevron-down" />
       </div>
@@ -488,6 +503,12 @@
                     <span class="result-name-text">{el.revision}</span>
                     {#if el.peer === undefined}
                       <span class="canonical-badge">Canonical</span>
+                      {#if el.type === "branch"}
+                        <BranchStateBadge
+                          {baseRoute}
+                          rid={repo.rid}
+                          branch={el.revision} />
+                      {/if}
                     {/if}
                   </div>
                   <span class="txt-id">{formatOid(el.oid)}</span>
@@ -516,6 +537,7 @@
                   <Icon name="branch" />
                   <span class="result-name-text">{name}</span>
                   <span class="canonical-badge">Canonical</span>
+                  <BranchStateBadge {baseRoute} rid={repo.rid} branch={name} />
                 </div>
                 <span class="txt-id">
                   {formatOid(

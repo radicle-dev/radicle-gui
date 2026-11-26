@@ -8,6 +8,7 @@ import type { Revision } from "@bindings/cob/patch/Revision";
 import type { ReleaseCounts } from "@bindings/cob/release/ReleaseCounts";
 import type { Thread } from "@bindings/cob/thread/Thread";
 import type { Identity } from "@bindings/identity/Identity";
+import type { BranchState } from "@bindings/repo/BranchState";
 import type { RepoInfo } from "@bindings/repo/RepoInfo";
 import type { RepoSummary } from "@bindings/repo/RepoSummary";
 import type { Key } from "@radicle-gui/core/keys";
@@ -56,6 +57,18 @@ export function repoInfo(rid: string): QueryOptions<RepoInfo> {
   return {
     queryKey: keys.repoInfo(rid),
     queryFn: () => invoke<RepoInfo>("repo_by_id", { rid }),
+  };
+}
+
+// The state of a canonical branch among its delegates. It sits under the
+// repository's code, so a ref update to any branch refetches it.
+export function branchState(
+  rid: string,
+  branch: string,
+): QueryOptions<BranchState | null> {
+  return {
+    queryKey: [...keys.code(rid), "branch", branch],
+    queryFn: () => invoke<BranchState | null>("branch_state", { rid, branch }),
   };
 }
 
