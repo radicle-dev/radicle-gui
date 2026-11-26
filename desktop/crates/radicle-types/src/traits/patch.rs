@@ -1,14 +1,18 @@
 use std::collections::BTreeSet;
 
 use radicle::cob::Title;
+use radicle::cob::patch::{PatchId, RevisionId};
 use radicle::node::Handle;
 use radicle::patch::cache::Patches as _;
 use radicle::storage::{ReadRepository as _, ReadStorage};
 use radicle::{Node, cob, git, identity};
 
+use crate::branch;
 use crate::cobs;
 use crate::domain::patch::models;
 use crate::error::Error;
+use crate::merge;
+use crate::merge::{MergeState, MergeStatus};
 use crate::traits::Profile;
 
 pub trait Patches: Profile {
@@ -47,6 +51,55 @@ pub trait Patches: Profile {
         });
 
         Ok::<_, Error>(revisions)
+    }
+
+    /// What the local key can do to merge `revision` of the patch `id`, or
+    /// its newest revision without one. The newest revision is the last in
+    /// the patch's timeline, whoever wrote it. Writes no reference and no
+    /// object.
+    /// `PatchNotFound`, `RevisionNotFound`.
+    fn patch_merge_status(
+        &self,
+        rid: identity::RepoId,
+        id: git::Oid,
+        revision: Option<RevisionId>,
+    ) -> Result<MergeState, Error> {
+        let profile = self.profile();
+        let repo = profile.storage.repository(rid)?;
+        let patches = profile.patches(&repo)?;
+        let id = PatchId::from(id);
+        let patch = patches.get(&id)?.ok_or(merge::Error::PatchNotFound(id))?;
+        let (revision, found) = match revision {
+            Some(revision) => (
+                revision,
+                patch
+                    .revision(&revision)
+                    .ok_or(merge::Error::RevisionNotFound(revision))?,
+            ),
+            None => patch
+                .revisions()
+                .next_back()
+                .ok_or(merge::Error::PatchNotFound(id))?,
+        };
+        let doc = repo.identity_doc()?;
+        let assessed = merge::assess(
+            &repo,
+            &doc,
+            &patch,
+            found,
+            &profile.public_key,
+            &profile.aliases(),
+        )?;
+        let target = assessed.target.as_str();
+
+        Ok(MergeState {
+            revision,
+            target: target
+                .strip_prefix("refs/heads/")
+                .unwrap_or(target)
+                .to_owned(),
+            status: assessed.status,
+        })
     }
 }
 
@@ -340,6 +393,104 @@ pub trait PatchesMut: Profile {
             &doc,
             &aliases,
         ))
+    }
+
+    /// Merges `revision` of the patch `cob_id` into its target branch: the
+    /// local key's branch moves to the revision's head by fast-forward,
+    /// unless it contains the head already, and the patch records the
+    /// merge. Every other open patch on that branch whose revision head
+    /// the move brings in records a merge too, as a push through
+    /// `git-remote-rad` does. `onto` is the tip of the target branch that
+    /// the caller saw. `Stale` if the tip is another by now, or the
+    /// revision can no longer be merged this way; nothing is written
+    /// then. A branch that moved goes back if the merge could not be
+    /// written to the patch, unless something else moved it meanwhile.
+    fn merge_patch(
+        &self,
+        rid: identity::RepoId,
+        cob_id: git::Oid,
+        revision: RevisionId,
+        onto: git::Oid,
+        opts: cobs::CobOptions,
+    ) -> Result<(), Error> {
+        let profile = self.profile();
+        let repo = profile.storage.repository(rid)?;
+        let signer = profile.signer()?;
+        let me = profile.public_key;
+        let doc = repo.identity_doc()?;
+        let mut patches = profile.patches_mut(&repo, &signer)?;
+        let id = PatchId::from(cob_id);
+        let patch = patches.get(&id)?.ok_or(merge::Error::PatchNotFound(id))?;
+        let found = patch
+            .revision(&revision)
+            .ok_or(merge::Error::RevisionNotFound(revision))?;
+        let head = found.head();
+        let assessed = merge::assess(&repo, &doc, &patch, found, &me, &profile.aliases())?;
+        let moves = match assessed.status {
+            MergeStatus::FastForward { onto: tip, .. } if tip == onto => true,
+            MergeStatus::AlreadyInBranch { onto: tip } if tip == onto => false,
+            _ => return Err(merge::Error::Stale.into()),
+        };
+        let branch = assessed.target.with_namespace((&me).into());
+
+        // The patch applies a `Merge` only if the author's own branch
+        // contains the commit, so the branch moves first. It moves only
+        // from the head that was assessed.
+        let moved = if moves {
+            Some(merge::Moved::new(
+                &repo,
+                branch.as_str(),
+                head.into(),
+                assessed.mine,
+                "desktop: merge patch",
+            )?)
+        } else {
+            None
+        };
+
+        let merged = merge::Included {
+            patch: id,
+            revision,
+            head,
+        };
+        let written = merge::PatchRef::read(&repo, &me, &id)?;
+        if let Err(e) = merge::record_merge(&mut patches, &repo, &signer, &merged) {
+            // A `Merge` that was written holds only while the branch
+            // contains its commit, so the branch stays then.
+            if let Some(moved) = &moved
+                && written.unwritten(&repo)
+            {
+                moved.undo(&repo, &signer);
+            }
+            return Err(e);
+        }
+
+        // The move may have brought in the heads of other patches. A failure
+        // to record one of them leaves the merge above in place.
+        if moved.is_some()
+            && let Some(old) = assessed.old()
+        {
+            match branch::commits_between(&repo.backend, old, head.into()) {
+                Ok(commits) => merge::record_included(
+                    &mut patches,
+                    &repo,
+                    &doc,
+                    &signer,
+                    &assessed.target,
+                    &commits,
+                    Some(id),
+                ),
+                Err(e) => {
+                    log::warn!("Not able to list the commits that merging {id} brought in: {e}")
+                }
+            }
+        }
+
+        let canonical = merge::set_canonical(&repo, &doc, &assessed.target);
+
+        opts.announce_refs(&profile, rid);
+
+        canonical
     }
 
     /// Remove a patch COB. Equivalent to `rad patch delete`.

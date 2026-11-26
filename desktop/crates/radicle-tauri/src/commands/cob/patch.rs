@@ -1,4 +1,4 @@
-use radicle::patch::{ReviewId, TYPENAME};
+use radicle::patch::{ReviewId, RevisionId, TYPENAME};
 use radicle::storage::{ReadRepository as _, ReadStorage};
 use radicle::{git, identity};
 
@@ -15,6 +15,7 @@ use radicle_types::traits::patch::Patches;
 use radicle_types::traits::patch::PatchesMut;
 
 use crate::AppState;
+use crate::commands::blocking;
 
 #[tauri::command]
 pub async fn list_patches(
@@ -49,6 +50,31 @@ pub fn revisions_by_patch(
     id: git::Oid,
 ) -> Result<Option<Vec<models::patch::Revision>>, Error> {
     ctx.revisions_by_patch(rid, id)
+}
+
+#[tauri::command]
+pub async fn patch_merge_status(
+    ctx: tauri::State<'_, AppState>,
+    rid: identity::RepoId,
+    id: git::Oid,
+    revision: Option<RevisionId>,
+) -> Result<types::merge::MergeState, Error> {
+    blocking(ctx, move |ctx| ctx.patch_merge_status(rid, id, revision)).await
+}
+
+#[tauri::command]
+pub async fn merge_patch(
+    ctx: tauri::State<'_, AppState>,
+    rid: identity::RepoId,
+    cob_id: git::Oid,
+    revision: RevisionId,
+    onto: git::Oid,
+    opts: cobs::CobOptions,
+) -> Result<(), Error> {
+    blocking(ctx, move |ctx| {
+        ctx.merge_patch(rid, cob_id, revision, onto, opts)
+    })
+    .await
 }
 
 #[tauri::command]

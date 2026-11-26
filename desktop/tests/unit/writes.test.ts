@@ -1,10 +1,22 @@
 import { keys } from "@radicle-gui/core/keys";
 import { describe, expect, test } from "vitest";
 
+import { branchState } from "@app/lib/cobQueries";
 import { writtenKeys } from "@app/lib/writes";
 
 const rid = "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5";
 const id = "d87dcfe8c2b3200e78b128d9b959cfdf7063fefe";
+const otherId = "0f3cd6b4cd3b0f1c8bd7f2f6a9f0b4d4b3f0a111";
+
+// Whether invalidating `written` refetches the data under `key`.
+function covers(
+  written: readonly (readonly string[])[],
+  key: readonly string[],
+) {
+  return written.some(prefix =>
+    prefix.every((part, index) => key[index] === part),
+  );
+}
 
 describe("writtenKeys", () => {
   test("an issue edit affects the issue, its list and the counts", () => {
@@ -40,6 +52,27 @@ describe("writtenKeys", () => {
     expect(keys.patch(rid, id).slice(0, keys.patchDetails(rid).length)).toEqual(
       [...keys.patchDetails(rid)],
     );
+  });
+
+  test.each([["merge_patch", { rid, cobId: id, revision: id, onto: id }]])(
+    "%s affects every patch, the branches and the counts",
+    (command, args) => {
+      const written = writtenKeys(command, args, null);
+
+      expect(covers(written, keys.patch(rid, id))).toBe(true);
+      expect(covers(written, keys.patch(rid, otherId))).toBe(true);
+      expect(covers(written, keys.patches(rid))).toBe(true);
+      expect(covers(written, keys.repoInfo(rid))).toBe(true);
+      expect(covers(written, keys.head(rid, undefined, "main"))).toBe(true);
+      expect(covers(written, branchState(rid, "main").queryKey)).toBe(true);
+      expect(covers(written, keys.issues(rid))).toBe(false);
+    },
+  );
+
+  test("a merge without a repository names nothing", () => {
+    for (const command of ["merge_patch"]) {
+      expect(writtenKeys(command, {}, null)).toEqual([]);
+    }
   });
 
   test("seeding changes the repository info and list, cleaning anything", () => {

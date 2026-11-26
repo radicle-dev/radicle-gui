@@ -50,6 +50,7 @@ const outsideCache = [
   "list_repos_summary",
   "notification_count",
   "patch_by_id",
+  "patch_merge_status",
   "release_by_id",
   "release_counts",
   "repo_blob",

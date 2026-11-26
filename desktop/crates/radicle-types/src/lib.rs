@@ -24,6 +24,7 @@ pub mod diff;
 pub mod domain;
 pub mod error;
 pub mod identity;
+pub mod merge;
 pub mod outbound;
 pub mod repo;
 pub mod source;

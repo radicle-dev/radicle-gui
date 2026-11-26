@@ -47,6 +47,7 @@ export const mappedWrites = [
   "create_issue_comment",
   "edit_patch",
   "delete_patch",
+  "merge_patch",
   "create_patch_comment",
   "create_patch_review",
   "rebuild_issue_cache",
@@ -86,6 +87,17 @@ export function writtenKeys(
     case "edit_patch":
     case "delete_patch":
       return cob(PATCH, cobId);
+    // A merge moves the user's target branch, and marks every patch as merged
+    // whose revision the move brought in.
+    case "merge_patch":
+      return typeof rid === "string"
+        ? [
+            keys.patchDetails(rid),
+            keys.patches(rid),
+            keys.repoInfo(rid),
+            keys.code(rid),
+          ]
+        : [];
     case "create_patch_comment":
       return cob(PATCH, created?.id);
     // A review names its revision, not its patch, so every patch of the

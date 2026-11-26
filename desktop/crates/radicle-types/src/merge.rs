@@ -1,0 +1,503 @@
+//! Merging a patch revision into its target branch, without a working copy.
+
+use radicle::cob::patch::{self, Patch, PatchId, Revision, RevisionId};
+use radicle::crypto::PublicKey;
+use radicle::git;
+use radicle::git::canonical::error::QuorumError;
+use radicle::identity::{Did, Doc};
+use radicle::node::AliasStore;
+use radicle::patch::cache::Patches as _;
+use radicle::storage::git::Repository;
+use radicle::storage::{RepositoryError, SignRepository as _};
+use serde::Serialize;
+use ts_rs::TS;
+
+use crate::branch;
+use crate::branch::Agreement;
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error("patch {0} not found")]
+    PatchNotFound(PatchId),
+    #[error("revision {0} not found")]
+    RevisionNotFound(RevisionId),
+    /// The patch or its target branch is no longer as the caller saw it.
+    #[error("the patch or its target branch changed, try again")]
+    Stale,
+    /// The patch did not keep the `Merge` action that was written to it.
+    #[error("the merge of revision {0} was not recorded")]
+    NotRecorded(RevisionId),
+}
+
+impl Error {
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::PatchNotFound(_) => "MergeError.PatchNotFound",
+            Self::RevisionNotFound(_) => "MergeError.RevisionNotFound",
+            Self::Stale => "MergeError.Stale",
+            Self::NotRecorded(_) => "MergeError.NotRecorded",
+        }
+    }
+}
+
+/// What the local key can do to merge a revision of a patch.
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "cob/patch/")]
+pub struct MergeState {
+    #[ts(as = "String")]
+    pub revision: RevisionId,
+    /// The branch the patch targets, without `refs/heads/`.
+    pub target: String,
+    pub status: MergeStatus,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "status")]
+#[ts(export)]
+#[ts(export_to = "cob/patch/")]
+pub enum MergeStatus {
+    /// The rule of the target branch does not allow the local key.
+    NotAllowed,
+    /// The delegates of the target branch are forked or lack a quorum, or
+    /// the local key's branch has strayed from theirs.
+    TargetNotAgreed,
+    /// The patch is merged.
+    #[serde(rename_all = "camelCase")]
+    Merged {
+        #[ts(as = "String")]
+        revision: RevisionId,
+    },
+    /// The local key merged a revision, and the patch waits for other
+    /// delegates.
+    #[serde(rename_all = "camelCase")]
+    MergedByMe {
+        #[ts(as = "String")]
+        revision: RevisionId,
+    },
+    /// The local key's branch contains the revision, and the patch has no
+    /// merge by it. Merging records one and moves no branch.
+    #[serde(rename_all = "camelCase")]
+    AlreadyInBranch {
+        #[ts(as = "String")]
+        onto: git::Oid,
+    },
+    /// The local key's branch can move to the revision by fast-forward.
+    #[serde(rename_all = "camelCase")]
+    FastForward {
+        /// The tip of the target branch.
+        #[ts(as = "String")]
+        onto: git::Oid,
+    },
+    /// The revision and the target branch each have commits the other
+    /// lacks.
+    #[serde(rename_all = "camelCase")]
+    Diverged {
+        #[ts(as = "String")]
+        onto: git::Oid,
+    },
+    #[serde(rename_all = "camelCase")]
+    Unsupported { reason: Unsupported },
+}
+
+/// Why the app cannot merge a revision.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "cob/patch/")]
+pub enum Unsupported {
+    /// The patch is archived.
+    Archived,
+    /// The head of the revision is not in storage.
+    MissingCommits,
+}
+
+/// A merge status with what it was computed from.
+pub(crate) struct Assessment {
+    pub(crate) status: MergeStatus,
+    /// The branch the patch targets.
+    pub(crate) target: git::fmt::Qualified<'static>,
+    /// The head of the local key's target branch.
+    pub(crate) mine: Option<git::raw::Oid>,
+    /// The commit that a quorum of the delegates has.
+    pub(crate) quorum: Option<git::raw::Oid>,
+}
+
+impl Assessment {
+    /// The commit before which the local key's branch holds nothing new: its
+    /// own head, or the canonical value for a key without a branch.
+    pub(crate) fn old(&self) -> Option<git::raw::Oid> {
+        self.mine.or(self.quorum)
+    }
+}
+
+/// What `me` can do to merge `revision` of `patch`.
+pub(crate) fn assess(
+    repo: &Repository,
+    doc: &Doc,
+    patch: &Patch,
+    revision: &Revision,
+    me: &PublicKey,
+    aliases: &impl AliasStore,
+) -> Result<Assessment, crate::error::Error> {
+    let raw = &repo.backend;
+    let target = patch
+        .merge_target_branch(doc)
+        .map_err(patch::Error::from)?
+        .to_owned();
+    let settle = |status| {
+        Ok(Assessment {
+            status,
+            target: target.clone(),
+            mine: None,
+            quorum: None,
+        })
+    };
+
+    let crefs = doc.canonical_refs().map_err(RepositoryError::from)?;
+    let allowed = crefs
+        .rules()
+        .matches(&target)
+        .next()
+        .is_some_and(|(_, rule)| rule.allowed().contains(&Did::from(*me)));
+    if !allowed {
+        return settle(MergeStatus::NotAllowed);
+    }
+    let contains = |descendant, ancestor| branch::contains(raw, descendant, ancestor);
+    let mine = branch::commit_at(raw, target.with_namespace(me.into()).as_str())?;
+    if let patch::State::Merged { revision, .. } = patch.state() {
+        return settle(MergeStatus::Merged {
+            revision: *revision,
+        });
+    }
+    if let Some((_, merge)) = patch.merges().find(|(actor, _)| *actor == me) {
+        return settle(MergeStatus::MergedByMe {
+            revision: merge.revision,
+        });
+    }
+    if patch.is_archived() {
+        return settle(MergeStatus::Unsupported {
+            reason: Unsupported::Archived,
+        });
+    }
+    let Some(state) = branch::state(repo, doc, &target, aliases)? else {
+        return settle(MergeStatus::TargetNotAgreed);
+    };
+    let (tip, quorum) = match state.agreement {
+        Agreement::Agreed { tip } => (tip, Some(tip)),
+        Agreement::Pending { quorum, tip, .. } => (tip, quorum),
+        Agreement::Forked { .. } | Agreement::NoQuorum { .. } => {
+            return settle(MergeStatus::TargetNotAgreed);
+        }
+    };
+    let tip = git::raw::Oid::from(tip);
+    let quorum = quorum.map(git::raw::Oid::from);
+    let head = git::raw::Oid::from(revision.head());
+    if let Err(e) = raw.find_commit(head) {
+        if e.code() == git::raw::ErrorCode::NotFound {
+            return settle(MergeStatus::Unsupported {
+                reason: Unsupported::MissingCommits,
+            });
+        }
+        return Err(e.into());
+    }
+
+    let in_mine = match mine {
+        Some(mine) => contains(mine, head)?,
+        None => false,
+    };
+    let strayed = match mine {
+        Some(mine) => !contains(tip, mine)?,
+        None => false,
+    };
+    let status = if in_mine {
+        MergeStatus::AlreadyInBranch { onto: tip.into() }
+    } else if strayed {
+        MergeStatus::TargetNotAgreed
+    } else {
+        // `tip` contains the head of every delegate that has not strayed. If
+        // the local key's branch moves, from behind, to a head that `tip`
+        // contains or that contains `tip`, one head still contains them all.
+        let on_line = contains(head, tip)? || contains(tip, head)?;
+        let forward = match mine {
+            Some(mine) => contains(head, mine)?,
+            None => true,
+        };
+        if on_line && forward {
+            MergeStatus::FastForward { onto: tip.into() }
+        } else {
+            MergeStatus::Diverged { onto: tip.into() }
+        }
+    };
+
+    Ok(Assessment {
+        status,
+        target,
+        mine,
+        quorum,
+    })
+}
+
+/// A revision whose head a move of the target branch brought in.
+pub(crate) struct Included {
+    pub(crate) patch: PatchId,
+    pub(crate) revision: RevisionId,
+    pub(crate) head: git::Oid,
+}
+
+/// The revision of `patch` that a move over `commits` merged, if any: the
+/// one whose head is nearest the new tip, and among those the latest.
+/// `commits` has children before parents.
+pub(crate) fn included(id: PatchId, patch: &Patch, commits: &[git::raw::Oid]) -> Option<Included> {
+    let revisions = patch
+        .revisions()
+        .rev()
+        .map(|(id, revision)| (id, revision.head()))
+        .collect::<Vec<_>>();
+
+    commits.iter().find_map(|commit| {
+        revisions
+            .iter()
+            .find(|(_, head)| git::raw::Oid::from(*head) == *commit)
+            .map(|(revision, head)| Included {
+                patch: id,
+                revision: *revision,
+                head: *head,
+            })
+    })
+}
+
+/// The local key's reference to a patch as it was before a write: every
+/// change the key writes to the patch moves it.
+pub(crate) struct PatchRef {
+    name: String,
+    before: Option<git::raw::Oid>,
+}
+
+impl PatchRef {
+    pub(crate) fn read(
+        repo: &Repository,
+        me: &PublicKey,
+        id: &PatchId,
+    ) -> Result<Self, git::raw::Error> {
+        let name = git::refs::storage::cob(me, &patch::TYPENAME, id)
+            .as_str()
+            .to_owned();
+        let before = branch::ref_at(&repo.backend, &name)?;
+
+        Ok(Self { name, before })
+    }
+
+    /// Whether the key wrote nothing to the patch since; a failed lookup
+    /// counts as a write.
+    pub(crate) fn unwritten(&self, repo: &Repository) -> bool {
+        matches!(branch::ref_at(&repo.backend, &self.name), Ok(now) if now == self.before)
+    }
+}
+
+/// A move of a reference of the local key, which can be undone.
+pub(crate) struct Moved {
+    name: String,
+    new: git::raw::Oid,
+    old: Option<git::raw::Oid>,
+}
+
+impl Moved {
+    /// Moves `name` to `new`, only from `old`, or only if there is no such
+    /// reference for `None`. `Stale` otherwise.
+    pub(crate) fn new(
+        repo: &Repository,
+        name: &str,
+        new: git::raw::Oid,
+        old: Option<git::raw::Oid>,
+        message: &str,
+    ) -> Result<Self, crate::error::Error> {
+        let expected = old.unwrap_or(git::raw::Oid::ZERO_SHA1);
+        repo.backend
+            .reference_matching(name, new, true, expected, message)
+            .map_err(|e| match e.code() {
+                git::raw::ErrorCode::Modified => crate::error::Error::from(Error::Stale),
+                _ => e.into(),
+            })?;
+
+        Ok(Self {
+            name: name.to_owned(),
+            new,
+            old,
+        })
+    }
+
+    /// Puts the reference back to where it was, or removes it if there was
+    /// none, and signs the refs again. A reference that no longer points to
+    /// where it moved stays as it is. A failure is logged.
+    pub(crate) fn undo(&self, repo: &Repository, signer: &impl radicle::crypto::Signer) {
+        let Self { name, new, old } = self;
+        let restored = match old {
+            Some(old) => repo
+                .backend
+                .reference_matching(name, *old, true, *new, "desktop: undo")
+                .map(|_| ()),
+            // libgit2 deletes a reference only if it still has the value that
+            // was looked up.
+            None => repo.backend.find_reference(name).and_then(|mut reference| {
+                if reference.target() == Some(*new) {
+                    reference.delete()
+                } else {
+                    Err(git::raw::Error::new(
+                        git::raw::ErrorCode::Modified,
+                        git::raw::ErrorClass::Reference,
+                        "the reference changed",
+                    ))
+                }
+            }),
+        };
+        if let Err(e) = restored {
+            log::error!("Not able to put '{name}' back in {}: {e}", repo.id);
+        }
+        if let Err(e) = repo.sign_refs(signer) {
+            log::error!("Not able to sign the refs of {}: {e}", repo.id);
+        }
+    }
+}
+
+/// Records on a patch that the local key merged one of its revisions, and
+/// removes the key's branch for the patch. `NotRecorded` if the patch does
+/// not hold the merge afterwards: it drops, without an error, a `Merge`
+/// whose commit the author's target branch does not contain. The key's
+/// branch for the patch is gone by then, since the value `merge` returns
+/// borrows the patch until its cleanup.
+pub(crate) fn record_merge<G: radicle::crypto::Signer>(
+    patches: &mut radicle::cob::patch::Cache<
+        '_,
+        Repository,
+        radicle::cob::store::access::WriteAs<'_, G>,
+        radicle::cob::cache::StoreWriter,
+    >,
+    repo: &Repository,
+    signer: &G,
+    merged: &Included,
+) -> Result<(), crate::error::Error> {
+    let mut patch = patches.get_mut(&merged.patch)?;
+    if let Err(e) = patch
+        .merge(merged.revision, merged.head)?
+        .cleanup(&repo.backend, signer)
+    {
+        log::warn!(
+            "Not able to clean up after merging patch {}: {e}",
+            merged.patch
+        );
+    }
+    let recorded = patch
+        .merges()
+        .any(|(actor, merge)| actor == signer.public_key() && merge.revision == merged.revision);
+    if !recorded {
+        return Err(Error::NotRecorded(merged.revision).into());
+    }
+
+    Ok(())
+}
+
+/// Records a merge on every open or draft patch on `target`, apart from
+/// `except`, that has a revision head among `commits`: those a move of the
+/// local key's branch brought in, children before parents. A failure is
+/// logged.
+pub(crate) fn record_included<G: radicle::crypto::Signer>(
+    patches: &mut radicle::cob::patch::Cache<
+        '_,
+        Repository,
+        radicle::cob::store::access::WriteAs<'_, G>,
+        radicle::cob::cache::StoreWriter,
+    >,
+    repo: &Repository,
+    doc: &Doc,
+    signer: &G,
+    target: &git::fmt::Qualified,
+    commits: &[git::raw::Oid],
+    except: Option<PatchId>,
+) {
+    let included = || -> Result<Vec<Included>, crate::error::Error> {
+        let included = patches
+            .opened()?
+            .chain(patches.drafted()?)
+            .filter_map(|patch| patch.ok())
+            .filter(|(other, _)| Some(*other) != except)
+            .filter(|(other, patch)| {
+                patch.is_targeted_by(doc, target).unwrap_or_else(|e| {
+                    log::warn!("Not able to resolve the target of patch {other}: {e}");
+                    false
+                })
+            })
+            .filter_map(|(other, patch)| included(other, &patch, commits))
+            .collect();
+        Ok(included)
+    };
+    let included = included().unwrap_or_else(|e| {
+        log::warn!("Not able to find the patches that a move of '{target}' brought in: {e}");
+        Vec::new()
+    });
+
+    for merged in included {
+        if let Err(e) = record_merge(patches, repo, signer, &merged) {
+            log::warn!(
+                "Not able to record the merge of patch {}: {e}",
+                merged.patch
+            );
+        }
+    }
+}
+
+/// Points the canonical reference `target` at the commit its delegates
+/// agree on, unless something else moved it meanwhile twice in a row. A
+/// branch without a quorum keeps its value.
+pub(crate) fn set_canonical(
+    repo: &Repository,
+    doc: &Doc,
+    target: &git::fmt::Qualified,
+) -> Result<(), crate::error::Error> {
+    const LOG_MESSAGE: &str = "set-canonical-reference from merge (radicle-desktop)";
+
+    let raw = &repo.backend;
+    let crefs = doc.canonical_refs().map_err(RepositoryError::from)?;
+
+    for _ in 0..2 {
+        let stored = branch::ref_at(raw, target.as_str())?;
+        let Some(canonical) = crefs.rules().canonical(target.clone(), raw) else {
+            return Ok(());
+        };
+        let quorum = canonical
+            .find_objects()
+            .map_err(branch::Error::from)?
+            .quorum();
+        let oid = match quorum {
+            Ok(quorum) => git::raw::Oid::from(quorum.object.id()),
+            Err(
+                e @ (QuorumError::NoCandidates { .. }
+                | QuorumError::DivergingCommits { .. }
+                | QuorumError::DivergingTags { .. }
+                | QuorumError::DifferentTypes { .. }),
+            ) => {
+                log::warn!("The canonical reference '{target}' stays as it is: {e}.");
+                return Ok(());
+            }
+            Err(e) => return Err(branch::Error::from(e).into()),
+        };
+        if stored == Some(oid) {
+            return Ok(());
+        }
+        let expected = stored.unwrap_or(git::raw::Oid::ZERO_SHA1);
+        match raw.reference_matching(target.as_str(), oid, true, expected, LOG_MESSAGE) {
+            Ok(_) => return Ok(()),
+            Err(e) if e.code() == git::raw::ErrorCode::Modified => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    log::warn!("The canonical reference '{target}' changed while it was updated.");
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

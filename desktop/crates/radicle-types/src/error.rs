@@ -160,6 +160,9 @@ pub enum Error {
     /// Reading the state of a canonical branch.
     #[error(transparent)]
     Branch(#[from] crate::branch::Error),
+    /// Merging a patch.
+    #[error(transparent)]
+    Merge(#[from] crate::merge::Error),
     /// Reading a payload of an identity document.
     #[error(transparent)]
     Payload(#[from] radicle::identity::doc::PayloadError),
@@ -286,6 +289,7 @@ impl Error {
             }
             Error::FileTooLarge(_) => "PayloadError.TooLarge",
             Error::Actor(error) => error.code(),
+            Error::Merge(error) => error.code(),
             Error::Branch(error) => error.code(),
             Error::ReviewExists => "PatchError.ReviewExists",
             Error::CommitNotFound(_) => "RepoError.CommitNotFound",

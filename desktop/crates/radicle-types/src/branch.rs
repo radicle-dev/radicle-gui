@@ -275,6 +275,18 @@ pub(crate) fn commit_at(
     }
 }
 
+/// The commits of `new` that `old` lacks, children before parents.
+pub(crate) fn commits_between(
+    raw: &git::raw::Repository,
+    old: git::raw::Oid,
+    new: git::raw::Oid,
+) -> Result<Vec<git::raw::Oid>, git::raw::Error> {
+    let mut walk = raw.revwalk()?;
+    walk.push(new)?;
+    walk.hide(old)?;
+    walk.collect()
+}
+
 /// The latest commit that all of `commits` contain, if there is one.
 pub(crate) fn common_base(
     raw: &git::raw::Repository,
