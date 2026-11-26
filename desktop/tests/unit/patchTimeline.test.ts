@@ -7,7 +7,11 @@ import { describe, expect, test } from "vitest";
 
 import type { ActivityItem } from "@app/lib/cobActivity";
 import type { PatchActivityData } from "@app/lib/patchTimeline";
-import { openingDraftOpId, patchTimeline } from "@app/lib/patchTimeline";
+import {
+  awaitedMerges,
+  openingDraftOpId,
+  patchTimeline,
+} from "@app/lib/patchTimeline";
 
 import { author, comment, location, revision, thread } from "./support/cobs";
 
@@ -369,6 +373,94 @@ describe("patchTimeline", () => {
         "revision:r2",
         "revision:r3",
       ]);
+    });
+  });
+});
+
+describe("merges", () => {
+  const eve = author("eve");
+  const delegates = [alice.did, bob.did, eve.did];
+
+  function mergeOp(id: string, timestamp: number, of: string, by: Author) {
+    return op(
+      id,
+      timestamp,
+      [{ type: "merge", revision: of, commit: "c" }],
+      by,
+    );
+  }
+
+  describe("awaitedMerges", () => {
+    test("counts the delegates still needed on the latest merge", () => {
+      const activity = [revisionOp("r1", 1), mergeOp("m1", 2, "r1", bob)];
+      expect(awaitedMerges(activity, delegates, 2)).toEqual({
+        opId: "m1",
+        count: 1,
+      });
+    });
+
+    test("is undefined without merges or once the threshold is reached", () => {
+      expect(awaitedMerges([revisionOp("r1", 1)], delegates, 2)).toBe(
+        undefined,
+      );
+      const activity = [
+        revisionOp("r1", 1),
+        mergeOp("m1", 2, "r1", bob),
+        mergeOp("m2", 3, "r1", eve),
+      ];
+      expect(awaitedMerges(activity, delegates, 2)).toBe(undefined);
+    });
+
+    test("counts only the merges of the latest merge's revision", () => {
+      const activity = [
+        revisionOp("r1", 1),
+        revisionOp("r2", 2),
+        mergeOp("m1", 3, "r1", bob),
+        mergeOp("m2", 4, "r2", eve),
+      ];
+      expect(awaitedMerges(activity, delegates, 2)).toEqual({
+        opId: "m2",
+        count: 1,
+      });
+    });
+
+    test("counts a delegate's latest merge only", () => {
+      const activity = [
+        revisionOp("r1", 1),
+        revisionOp("r2", 2),
+        mergeOp("m1", 3, "r1", bob),
+        mergeOp("m2", 4, "r1", eve),
+        mergeOp("m3", 5, "r2", bob),
+      ];
+      expect(awaitedMerges(activity, delegates, 2)).toEqual({
+        opId: "m3",
+        count: 1,
+      });
+    });
+
+    test("ignores the merges of keys that aren't delegates", () => {
+      const activity = [
+        revisionOp("r1", 1),
+        mergeOp("m1", 2, "r1", bob),
+        mergeOp("m2", 3, "r1", author("mallory")),
+      ];
+      expect(awaitedMerges(activity, delegates, 2)).toEqual({
+        opId: "m1",
+        count: 1,
+      });
+    });
+
+    test("follows the order of the activity, not the timestamps", () => {
+      const activity = [
+        revisionOp("r1", 1),
+        revisionOp("r2", 2),
+        mergeOp("m1", 9, "r1", bob),
+        mergeOp("m2", 3, "r2", bob),
+      ];
+      expect(awaitedMerges(activity, delegates, 2)).toEqual({
+        opId: "m2",
+        count: 1,
+      });
     });
   });
 });

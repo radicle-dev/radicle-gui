@@ -37,6 +37,8 @@
     onToggle?: () => void;
     hideAuthor?: boolean;
     targetBranch?: string;
+    // How many more delegates have to merge the patch, shown on a merge.
+    awaitedMerges?: number;
     firstRevision?: boolean;
     onViewFullReview?: () => void;
     onOpenReview?: () => void;
@@ -57,6 +59,7 @@
     onToggle,
     hideAuthor,
     targetBranch,
+    awaitedMerges,
     firstRevision = false,
     onViewFullReview,
     onOpenReview,
@@ -242,6 +245,9 @@
   .merge-badge,
   .merge-badge :global(*) {
     color: inherit;
+  }
+  .merge-badge .merge-awaited {
+    color: var(--color-text-secondary);
   }
   .merge-target {
     display: inline-flex;
@@ -571,6 +577,12 @@
           <span class="merge-target">
             <Icon name="branch" />
             {targetBranch}
+          </span>
+        {/if}
+        {#if awaitedMerges}
+          <span class="merge-awaited">
+            · waiting for {awaitedMerges} more
+            {pluralize("delegate", awaitedMerges)}
           </span>
         {/if}
       </div>

@@ -58,6 +58,7 @@
   import DropdownListItem from "@app/components/DropdownListItem.svelte";
   import EditableTitle from "@app/components/EditableTitle.svelte";
   import Icon from "@app/components/Icon.svelte";
+  import MergePatchButton from "@app/components/MergePatchButton.svelte";
   import NodeId from "@app/components/NodeId.svelte";
   import PatchMetadata from "@app/components/PatchMetadata.svelte";
   import PatchStateButton from "@app/components/PatchStateButton.svelte";
@@ -214,9 +215,9 @@
   });
   // svelte-ignore state_referenced_locally
   let selectedRevisionId: string = $state(revisions.slice(-1)[0].id);
-  // A revision pushed meanwhile doesn't replace the selected one: the
-  // revision picker and "Back to latest revision" show that there is a newer
-  // one.
+  // On the Changes tab, a revision pushed meanwhile doesn't replace the
+  // selected one: the revision picker and "Back to latest revision" show that
+  // there is a newer one. See below for the Activity tab.
   const selectedRevision: Revision = $derived(
     revisions.find(r => r.id === selectedRevisionId) ?? revisions.slice(-1)[0],
   );
@@ -474,6 +475,25 @@
       tab = revisions.length > 1 ? "revisions" : "patch";
       selectedRevisionId = revisions.slice(-1)[0].id;
     }
+  });
+
+  // On the Activity tab, which has no revision picker, a revision pushed
+  // meanwhile replaces the selected one if that was the latest. Otherwise the
+  // Merge and Checkout buttons would act on a revision the page doesn't show.
+  // svelte-ignore state_referenced_locally
+  let lastLatestRevisionId = latestRevision.id;
+  $effect(() => {
+    const latest = latestRevision.id;
+    if (latest === lastLatestRevisionId) {
+      return;
+    }
+    if (
+      patchView === "activity" &&
+      selectedRevisionId === lastLatestRevisionId
+    ) {
+      selectedRevisionId = latest;
+    }
+    lastLatestRevisionId = latest;
   });
 
   // Switching between Activity and Changes resets the revision selector to the
@@ -999,6 +1019,11 @@
         <!-- Not on the review view: reviewing is what that view already is, and
              it carries its own actions on the page. -->
         {#if !currentReview}
+          <MergePatchButton
+            rid={repo.rid}
+            patchId={patch.id}
+            revisionId={selectedRevision.id}
+            laterRevisions={selectedRevision.id !== latestRevision.id} />
           {#if ownDraftReview}
             {#if patchView !== "changes"}
               <Button
@@ -1499,6 +1524,7 @@
           setView("changes");
         }}
         merge={patch.state.status === "merged" ? patch.state : undefined}
+        threshold={repo.threshold}
         chrome={patchHeader}
         {tabs}
         initialCompareFrom={pendingCompareFrom}

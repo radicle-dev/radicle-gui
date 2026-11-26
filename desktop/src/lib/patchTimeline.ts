@@ -71,6 +71,46 @@ export function openingDraftOpId(
     : undefined;
 }
 
+/// The latest merge of each of `delegates`, by DID: a later merge replaces an
+/// earlier one of the same key. `activity` is in the order of the patch.
+function latestMerges(
+  activity: Operation<Action>[],
+  delegates: string[],
+): Map<string, { opId: string; revision: string }> {
+  const latest = new Map<string, { opId: string; revision: string }>();
+  for (const op of activity) {
+    for (const action of op.actions) {
+      if (action.type === "merge" && delegates.includes(op.author.did)) {
+        latest.set(op.author.did, { opId: op.id, revision: action.revision });
+      }
+    }
+  }
+  return latest;
+}
+
+/// For a patch that is not merged: the operation of the latest merge by a
+/// delegate, and how many more delegates have to merge its revision to reach
+/// `threshold`. Only the latest merge of each delegate counts.
+export function awaitedMerges(
+  activity: Operation<Action>[],
+  delegates: string[],
+  threshold: number,
+): { opId: string; count: number } | undefined {
+  const merges = [...latestMerges(activity, delegates).values()];
+  const order = new Map(activity.map((op, index) => [op.id, index]));
+  const latest = merges.reduce<(typeof merges)[number] | undefined>(
+    (a, b) =>
+      a === undefined || (order.get(b.opId) ?? 0) > (order.get(a.opId) ?? 0)
+        ? b
+        : a,
+    undefined,
+  );
+  if (latest === undefined) return undefined;
+  const count =
+    threshold - merges.filter(m => m.revision === latest.revision).length;
+  return count > 0 ? { opId: latest.opId, count } : undefined;
+}
+
 export interface PatchTimelineInput {
   activity: Operation<Action>[];
   /// In timeline order.

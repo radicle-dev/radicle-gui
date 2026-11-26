@@ -36,7 +36,7 @@
   } from "@app/lib/invoke";
   import { motion } from "@app/lib/motion";
   import type { PatchActivityData } from "@app/lib/patchTimeline";
-  import { patchTimeline } from "@app/lib/patchTimeline";
+  import { awaitedMerges, patchTimeline } from "@app/lib/patchTimeline";
   import { revisionRange } from "@app/lib/revisionCompare";
   import {
     groupCommitsByAuthor,
@@ -122,6 +122,8 @@
     compareFrom?: string;
     // The revision and commit the patch is marked merged at, if any.
     merge?: { revision: string; commit: string };
+    // How many delegates have to merge the patch for it to count as merged.
+    threshold?: number;
     // The patch view's own header, forwarded to the Changes tab so it can render
     // it inside the diff's scroll content.
     chrome?: Snippet;
@@ -153,6 +155,7 @@
     initialCompareFrom,
     compareFrom = $bindable(),
     merge,
+    threshold,
     chrome,
     tabs,
     commentPosition = $bindable({ index: -1, total: 0 }),
@@ -600,6 +603,15 @@
       discussionThreadsByReview,
       expandedRevisionRuns,
     }),
+  );
+  const awaited = $derived(
+    merge === undefined && threshold !== undefined
+      ? awaitedMerges(
+          activity,
+          repoDelegates.map(d => d.did),
+          threshold,
+        )
+      : undefined,
   );
   // Gather discussion comments from every revision, not just the selected one,
   // so comments left on a revision stay in the timeline after a newer revision
@@ -1534,7 +1546,11 @@
         <PatchActivityItem
           op={data.op}
           hideAuthor={opts.hideAuthor}
-          targetBranch={data.op.type === "merge" ? targetBranch : undefined} />
+          targetBranch={data.op.type === "merge" ? targetBranch : undefined}
+          awaitedMerges={data.op.type === "merge" &&
+          data.op.id === awaited?.opId
+            ? awaited.count
+            : undefined} />
       {/if}
     {:else if data.kind === "opened"}
       <PatchActivityItem
