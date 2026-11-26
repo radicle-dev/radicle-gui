@@ -1,0 +1,117 @@
+env:
+  CI: "true"
+  CARGO_TERM_COLOR: "always"
+  # Resolved from the checkout root, where every step runs `npm ci`.
+  NPM_CONFIG_CACHE: ".npm-cache"
+  # Debug info is most of a target/ directory. Line tables keep file:line in
+  # panics and backtraces, and make builds and caches much smaller.
+  CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
+
+__defs:
+  # Keeps Rust in the checkout, so that the cache volume can hold it. rustup
+  # reads rust-toolchain.toml, which adds rustfmt and clippy.
+  install_rust: &install_rust |
+    export CARGO_HOME="$$PWD/.cargo-ci/cargo"
+    export RUSTUP_HOME="$$PWD/.cargo-ci/rustup"
+    export PATH="$$CARGO_HOME/bin:$$PATH"
+    command -v rustup || curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal
+
+  desktop_changes: &desktop_changes "{desktop/**,shared/**,package{,-lock}.json,.npmrc,.nvmrc,.buildkite/desktop.yml}"
+
+steps:
+  - label: "🔎 desktop js"
+    key: desktop-js
+    if_changed: *desktop_changes
+    timeout_in_minutes: 10
+    # Each step has its own volume: the last of two concurrent steps to finish
+    # would discard what the other wrote to a shared one.
+    cache:
+      name: desktop-js
+      paths:
+        - ".npm-cache"
+    plugins:
+      # Tracks the major version in .nvmrc.
+      - docker#v5.14.0:
+          image: "node:24-bookworm"
+          # Without this the cache volume links point at nothing.
+          volumes:
+            - "/cache/bkcache:/cache/bkcache"
+          environment:
+            - CI
+            - NPM_CONFIG_CACHE
+    commands:
+      - npm ci
+      - cd desktop
+      - npm run check-js
+      - npm run test:unit
+
+  - label: "🦀 desktop rust"
+    key: desktop-rust
+    if_changed: *desktop_changes
+    timeout_in_minutes: 45
+    cache:
+      name: desktop-rust
+      paths:
+        - "desktop/.cargo-ci"
+        - "desktop/target"
+    plugins:
+      - docker#v5.14.0:
+          image: "node:24-bookworm"
+          volumes:
+            - "/cache/bkcache:/cache/bkcache"
+          environment:
+            - CI
+            - CARGO_TERM_COLOR
+            - CARGO_PROFILE_DEV_DEBUG
+    commands:
+      # The system libraries Tauri links against.
+      - |
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends \
+          libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+          libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev
+      - cd desktop
+      - *install_rust
+      - scripts/check-rs
+
+  - label: "🎭 desktop e2e"
+    key: desktop-e2e
+    if_changed: *desktop_changes
+    timeout_in_minutes: 45
+    cache:
+      name: desktop-e2e
+      paths:
+        - ".npm-cache"
+        - "desktop/.cargo-ci"
+        - "desktop/target"
+        - "desktop/tests/tmp/bin"
+    artifact_paths:
+      - "desktop/tests/artifacts/**/*"
+    plugins:
+      - docker#v5.14.0:
+          # Ships WebKit. The tag must match @playwright/test in package.json.
+          image: "mcr.microsoft.com/playwright:v1.61.1-noble"
+          # WebKit exhausts Docker's default 64MB /dev/shm.
+          ipc: host
+          volumes:
+            - "/cache/bkcache:/cache/bkcache"
+          environment:
+            - CI
+            - NPM_CONFIG_CACHE
+            - CARGO_TERM_COLOR
+            - CARGO_PROFILE_DEV_DEBUG
+    commands:
+      # test-http-api links Tauri through radicle-types.
+      - |
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends \
+          build-essential pkg-config xz-utils libssl-dev openssh-client \
+          libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+          libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev
+      - npm ci
+      - cd desktop
+      - *install_rust
+      - scripts/install-binaries
+      - npm run build:http
+      - mkdir -p tests/artifacts
+      - npm run test:e2e

@@ -1,0 +1,28 @@
+env:
+  CI: "true"
+  # Resolved from the checkout root, where every step runs `npm ci`.
+  NPM_CONFIG_CACHE: ".npm-cache"
+
+steps:
+  - label: "🧩 shared"
+    key: shared
+    if_changed: "{shared/**,package{,-lock}.json,.npmrc,.nvmrc,.buildkite/shared.yml}"
+    timeout_in_minutes: 10
+    cache:
+      name: shared
+      paths:
+        - ".npm-cache"
+    plugins:
+      # Tracks the major version in .nvmrc.
+      - docker#v5.14.0:
+          image: "node:24-bookworm"
+          # Without this the cache volume links point at nothing.
+          volumes:
+            - "/cache/bkcache:/cache/bkcache"
+          environment:
+            - CI
+            - NPM_CONFIG_CACHE
+    commands:
+      - npm ci
+      - (cd shared/ui && npm run check && npm run test:unit)
+      - (cd shared/core && npm run check && npm run test:unit)

@@ -5,17 +5,20 @@
 # The broker creates exactly one Buildkite pipeline per Radicle repo, so every
 # suite lands in this single build. Cache volumes are scoped to the pipeline, so
 # the same name in two uploaded files is one volume: explorer-node-checks.yml,
-# explorer-e2e.yml and explorer-visual.yml all attach `deps` on purpose. Share a
-# name only where that is safe, because a step that commits a volume version
-# discards what a concurrent step wrote to the same volume.
+# explorer-e2e.yml and explorer-visual.yml all attach `deps` on purpose, while
+# desktop.yml uses its own volume. Share a name only where that is safe,
+# because a step that commits a volume version discards what a concurrent step
+# wrote to the same volume.
 #
 # Upload explorer-node-checks.yml before explorer-e2e.yml: the e2e step depends
 # on the `explorer-check` key defined there, and Buildkite rejects a step whose
 # dependency is not yet part of the build.
 #
 # A push of a `releases/httpd/<version>` tag also starts a build, with the tag
-# name as the branch. explorer-release.yml only runs then; the other suites run
-# too, against the tagged commit.
+# name as the branch. explorer-release.yml only runs then.
+#
+# `if_changed` skips steps whose files are unchanged against master. A master
+# build runs every step.
 #
 # Superseded builds are not cancelled. Buildkite has no YAML equivalent of the
 # GitHub Actions cancel-in-progress.
@@ -23,8 +26,12 @@
 steps:
   - label: ":pipeline: upload"
     commands:
+      # The commands share one shell, so the export reaches every upload.
+      - '[ "$$BUILDKITE_BRANCH" != master ] || export BUILDKITE_AGENT_APPLY_IF_CHANGED=false'
       - buildkite-agent pipeline upload .buildkite/explorer-node-checks.yml
       - buildkite-agent pipeline upload .buildkite/explorer-e2e.yml
       - buildkite-agent pipeline upload .buildkite/explorer-visual.yml
       - buildkite-agent pipeline upload .buildkite/explorer-rust.yml
       - buildkite-agent pipeline upload .buildkite/explorer-release.yml
+      - buildkite-agent pipeline upload .buildkite/desktop.yml
+      - buildkite-agent pipeline upload .buildkite/shared.yml

@@ -66,9 +66,14 @@ __defs:
       # path is always a directory, so the two files share one.
       - "explorer/.lintcache"
 
+  explorer_web_changes: &explorer_web_changes
+    include: "{explorer/**,shared/**,package{,-lock}.json,.npmrc,.nvmrc,.buildkite/explorer-*.yml}"
+    exclude: "explorer/{crates/**,Cargo.*,rust-toolchain,.cargo/**}"
+
 steps:
   - label: "🔎 explorer check"
     key: explorer-check
+    if_changed: *explorer_web_changes
     timeout_in_minutes: 10
     cache: *deps_cache
     plugins:
@@ -84,6 +89,7 @@ steps:
 
   - label: "🧪 explorer unit-tests"
     key: explorer-unit-tests
+    if_changed: *explorer_web_changes
     depends_on: explorer-check
     timeout_in_minutes: 10
     cache: *deps_cache
@@ -98,6 +104,7 @@ steps:
   # binaries on PATH even though it runs under vitest rather than Playwright.
   - label: "🔌 explorer http-client-tests"
     key: explorer-http-client-tests
+    if_changed: *explorer_web_changes
     depends_on: explorer-check
     timeout_in_minutes: 15
     cache: *deps_cache
@@ -116,6 +123,7 @@ steps:
   # needs a browser but no Radicle binaries or fixtures.
   - label: "🏗 explorer build-smoke"
     key: explorer-build-smoke
+    if_changed: *explorer_web_changes
     depends_on: explorer-check
     timeout_in_minutes: 30
     cache: *deps_cache

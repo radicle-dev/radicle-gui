@@ -13,6 +13,9 @@ env:
 steps:
   - label: "🎭 explorer e2e"
     key: explorer-e2e
+    if_changed:
+      include: "{explorer/**,shared/**,package{,-lock}.json,.npmrc,.nvmrc,.buildkite/explorer-*.yml}"
+      exclude: "explorer/{crates/**,Cargo.*,rust-toolchain,.cargo/**}"
     # The explorer-check step in explorer-node-checks.yml seeds the shared
     # volume.
     depends_on: explorer-check

@@ -45,10 +45,13 @@ __defs:
     - "~/.rustup"
     - "~/.cache/cargo-target"
 
+  explorer_rust_changes: &explorer_rust_changes "{explorer/{crates/**,Cargo.*,rust-toolchain,.cargo/**},.buildkite/explorer-rust.yml}"
+
 steps:
   # RUSTFLAGS is set on the build only, not on the test run.
   - label: "🦀 explorer test"
     key: explorer-rust-test
+    if_changed: *explorer_rust_changes
     timeout_in_minutes: 30
     cache:
       name: rust-test
@@ -63,6 +66,7 @@ steps:
 
   - label: "🦀 explorer lint"
     key: explorer-rust-lint
+    if_changed: *explorer_rust_changes
     timeout_in_minutes: 30
     cache:
       name: rust-lint

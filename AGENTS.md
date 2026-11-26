@@ -29,7 +29,7 @@ source of truth for anything inside it.
 | `package.json`, `package-lock.json`, `.npmrc`, `.nvmrc` | The npm workspace, its lockfile and npm and Node settings |
 | `docs/adr/` | Decisions that affect the whole repository |
 | `.github/workflows/` | GitHub CI: `explorer-*.yml` for explorer, `desktop-*.yml` for desktop, `shared-ui.yml` and `shared-core.yml` for the shared packages |
-| `.buildkite/` | Radicle CI pipelines (explorer only) |
+| `.buildkite/` | Radicle CI pipelines, which mirror the GitHub workflows |
 | `.ryph/` | Dev machine image and setup for agents, see `.ryph/environment.md` |
 
 ## Working in this repo

@@ -86,6 +86,11 @@ steps:
 
   - label: "📸 explorer visual"
     key: explorer-visual
+    # The master step runs on every build, as branch builds take their
+    # baselines from it.
+    if_changed:
+      include: "{explorer/**,shared/**,package{,-lock}.json,.npmrc,.nvmrc,.buildkite/explorer-*.yml}"
+      exclude: "explorer/{crates/**,Cargo.*,rust-toolchain,.cargo/**}"
     branches: "!master"
     depends_on: explorer-check
     timeout_in_minutes: 30
