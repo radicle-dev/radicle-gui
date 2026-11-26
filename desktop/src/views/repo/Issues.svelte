@@ -19,6 +19,7 @@
     resetIssueCounts,
     updateIssueCounts,
   } from "@app/lib/issueCounts.svelte";
+  import { profileName } from "@app/lib/keyProfiles.svelte";
   import { createListContextMenu } from "@app/lib/listContextMenu.svelte";
   import { show } from "@app/lib/modal";
   import { overflowFade } from "@app/lib/overflowFade";
@@ -146,7 +147,7 @@
   onInvalidate(queryClient, () => keys.issueList(repo.rid, status), refresh);
 
   const searchResults = $derived(
-    searchCobs(debouncedSearch.current, list.items),
+    searchCobs(debouncedSearch.current, list.items, profileName),
   );
 </script>
 

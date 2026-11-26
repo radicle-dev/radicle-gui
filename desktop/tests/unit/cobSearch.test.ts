@@ -45,3 +45,26 @@ test.each([
 ])("finds %j in cob %j", (query, id) => {
   expect(searchCobs(query, cobs).map(c => c.id)).toEqual([id]);
 });
+
+// The names two of the keys above show under besides their aliases.
+const names: Record<string, string> = {
+  [author("a").did]: "Eve Adams",
+  [author("c").did]: "Grace Hopper",
+};
+const nameOf = (did: string) => names[did];
+
+test.each([
+  ["adams", "3"],
+  ["hopper", "4"],
+])("finds the name %j in cob %j", (query, id) => {
+  expect(searchCobs(query, cobs, nameOf).map(c => c.id)).toEqual([id]);
+});
+
+test("a name finds nothing when no names are given", () => {
+  expect(searchCobs("adams", cobs)).toEqual([]);
+});
+
+test("a name leaves the match by alias as it was", () => {
+  expect(searchCobs("bob", cobs, nameOf).map(c => c.id)).toEqual(["3"]);
+  expect(searchCobs("carol", cobs, nameOf).map(c => c.id)).toEqual(["4"]);
+});

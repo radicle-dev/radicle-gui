@@ -4,6 +4,7 @@
   import { array, string } from "zod";
 
   import { filterNotifications, rowIdsOf } from "@app/lib/inboxFilter";
+  import { profileName } from "@app/lib/keyProfiles.svelte";
   import { inboxRepoOrder, togglePinned } from "@app/lib/repoOrdering";
   import useLocalStorage from "@app/lib/useLocalStorage.svelte";
   import { modifierKey, preserveFocus } from "@app/lib/utils";
@@ -55,7 +56,12 @@
   );
 
   const filteredRepos = $derived(
-    filterNotifications(searchableRepos, searchInput, excludedGroupIds),
+    filterNotifications(
+      searchableRepos,
+      searchInput,
+      excludedGroupIds,
+      profileName,
+    ),
   );
 
   const matchedTotal = $derived(

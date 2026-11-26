@@ -228,6 +228,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/config", post(config_handler))
         .route("/alias", post(alias_handler))
         .route("/search_aliases", post(search_aliases_handler))
+        .route("/search_people", post(search_people_handler))
         .route("/authenticate", post(auth_handler))
         .route("/check_radicle_cli", post(check_radicle_cli_handler))
         .route("/node_running", post(node_running_handler))
@@ -419,6 +420,19 @@ async fn search_aliases_handler(
     Json(SearchAliasesBody { query }): Json<SearchAliasesBody>,
 ) -> impl IntoResponse {
     Ok::<_, Error>(Json(ctx.search_aliases(query)))
+}
+
+#[derive(Deserialize)]
+struct SearchPeopleBody {
+    pub query: Option<String>,
+    pub named: Vec<radicle_types::cobs::NamedKey>,
+}
+
+async fn search_people_handler(
+    Ctx(ctx): Ctx,
+    Json(SearchPeopleBody { query, named }): Json<SearchPeopleBody>,
+) -> impl IntoResponse {
+    Ok::<_, Error>(Json(ctx.search_people(query, named)))
 }
 
 #[derive(Serialize, Deserialize)]

@@ -161,10 +161,13 @@ export function activeFilterCount(filters: BoardFilters): number {
   );
 }
 
+// `nameOf` gives the name a key shows under besides its alias, so that the
+// search finds an assignee by the name a card shows.
 export function matchesFilters(
   item: BoardItem,
   filters: BoardFilters,
   search: string,
+  nameOf: (did: string) => string | undefined = () => undefined,
 ): boolean {
   const assignees = itemAssignees(item);
   const { types, assignees: people, priorities, labels } = filters;
@@ -201,7 +204,11 @@ export function matchesFilters(
     itemTitle(item).toLowerCase().includes(query) ||
     item.card.oid.startsWith(query) ||
     itemLabels(item).some(l => l.toLowerCase().includes(query)) ||
-    assignees.some(a => a.alias?.toLowerCase().includes(query))
+    assignees.some(
+      a =>
+        a.alias?.toLowerCase().includes(query) ||
+        nameOf(a.did)?.toLowerCase().includes(query),
+    )
   );
 }
 

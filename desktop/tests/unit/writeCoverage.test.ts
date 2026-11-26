@@ -64,6 +64,7 @@ const outsideCache = [
   "repo_tree",
   "revisions_by_patch",
   "search_aliases",
+  "search_people",
   "seeded_artifacts",
   "seeded_not_replicated",
   "version",

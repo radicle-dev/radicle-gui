@@ -10,8 +10,9 @@
   } from "@app/lib/assigneeSuggestions";
   import { positionInputPopover } from "@app/lib/inputPopover";
   import { parseAssignee } from "@app/lib/inputValidation";
-  import { cachedSearchAliases, invoke } from "@app/lib/invoke";
+  import { invoke } from "@app/lib/invoke";
   import { authorName, profileName } from "@app/lib/keyProfiles.svelte";
+  import { searchPeople } from "@app/lib/personSearch";
   import { portal } from "@app/lib/portal";
   import {
     authorForNodeId,
@@ -77,7 +78,9 @@
       loadedQuery !== "",
   );
   const noMatchesMessage = $derived(
-    updatedAssignees.some(assignee => matchesAssignee(inputValue, assignee))
+    updatedAssignees.some(assignee =>
+      matchesAssignee(inputValue, assignee, profileName(assignee.did)),
+    )
       ? "This assignee is already added"
       : `No one matches “${inputValue.trim()}”`,
   );
@@ -111,7 +114,7 @@
   async function collectSuggestions(
     query: string,
   ): Promise<AssigneeSuggestion[]> {
-    const aliases = await cachedSearchAliases(query.replace(/^did:key:/, ""));
+    const aliases = await searchPeople(query.replace(/^did:key:/, ""));
 
     return rankAssigneeSuggestions({
       query,
@@ -119,6 +122,7 @@
       delegates,
       assignees: updatedAssignees,
       limit: maxSuggestions,
+      nameOf: profileName,
     });
   }
 

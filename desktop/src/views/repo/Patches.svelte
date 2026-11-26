@@ -14,6 +14,7 @@
   import { searchCobs } from "@app/lib/cobSearch";
   import { debounced } from "@app/lib/debounced.svelte";
   import { channel, invoke } from "@app/lib/invoke";
+  import { profileName } from "@app/lib/keyProfiles.svelte";
   import { createListContextMenu } from "@app/lib/listContextMenu.svelte";
   import { overflowFade } from "@app/lib/overflowFade";
   import { createPaginatedList } from "@app/lib/paginatedList.svelte";
@@ -141,7 +142,7 @@
   );
 
   const searchResults = $derived(
-    searchCobs(debouncedSearch.current, list.items),
+    searchCobs(debouncedSearch.current, list.items, profileName),
   );
 </script>
 

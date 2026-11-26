@@ -369,3 +369,25 @@ describe("filter options", () => {
     expect(labelOptions(issues, patches)).toEqual(["bug", "docs"]);
   });
 });
+
+describe("matchesFilters by the name a key shows under", () => {
+  const none = defaultView().filters;
+  const names: Record<string, string> = { [bob.did]: "Grace Hopper" };
+  const nameOf = (did: string) => names[did];
+  const hers = item("a", { assignees: [bob] });
+
+  test("the search finds an assignee by name, ignoring case", () => {
+    expect(matchesFilters(hers, none, "hopper", nameOf)).toBe(true);
+    expect(matchesFilters(hers, none, "GRACE", nameOf)).toBe(true);
+  });
+
+  test("a name finds nothing when no names are given", () => {
+    expect(matchesFilters(hers, none, "hopper")).toBe(false);
+  });
+
+  test("another assignee's name does not match", () => {
+    expect(
+      matchesFilters(item("b", { assignees: [alice] }), none, "hopper", nameOf),
+    ).toBe(false);
+  });
+});

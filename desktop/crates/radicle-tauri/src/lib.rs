@@ -161,6 +161,7 @@ pub fn run() {
             profile::alias,
             profile::config,
             profile::search_aliases,
+            profile::search_people,
             repo::clean,
             repo::diff_stats,
             repo::list_commits,

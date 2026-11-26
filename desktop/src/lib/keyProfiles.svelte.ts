@@ -1,5 +1,6 @@
 import type { KeyProfiles } from "@bindings/actor/KeyProfiles";
 import type { ShownProfile } from "@bindings/actor/ShownProfile";
+import type { NamedKey } from "@bindings/cob/NamedKey";
 import type { Query } from "@radicle-gui/ui/lib/query.svelte";
 
 import { createQuery } from "@radicle-gui/ui/lib/query.svelte";
@@ -46,6 +47,29 @@ export function profileOf(key: string): ShownProfile | undefined {
 // then shows the alias.
 export function profileName(key: string): string | undefined {
   return profileOf(key)?.profile.displayName;
+}
+
+// The most keys `keysNamed` returns: more than a list of suggestions shows.
+const NAMED_KEYS_LIMIT = 200;
+
+// The keys whose profile's display name contains `text`, ignoring case, each
+// by its DID with that name; at most 200 of them. Empty for empty text, with
+// the lab off and until the profiles have loaded. Read from the cache
+// without waiting; walks every key that shows as a profile.
+export function keysNamed(text: string): NamedKey[] {
+  const needle = text.trim().toLowerCase();
+  if (needle === "" || !labs.actorRepos) return [];
+
+  const { data } = query.current;
+  if (data === undefined) return [];
+
+  return Object.entries(data.keys)
+    .flatMap(([did, rid]) => {
+      const name = data.profiles[rid]?.profile.displayName;
+
+      return name?.toLowerCase().includes(needle) ? [{ did, name }] : [];
+    })
+    .slice(0, NAMED_KEYS_LIMIT);
 }
 
 // The name an author shows under wherever it is plain text: the profile's

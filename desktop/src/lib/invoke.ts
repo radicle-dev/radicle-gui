@@ -1,6 +1,7 @@
 import type { AliasSuggestion } from "@bindings/cob/AliasSuggestion";
 import type { DiffOptions } from "@bindings/cob/DiffOptions";
 import type { Issue } from "@bindings/cob/issue/Issue";
+import type { NamedKey } from "@bindings/cob/NamedKey";
 import type { PaginatedQuery } from "@bindings/cob/PaginatedQuery";
 import type { Patch } from "@bindings/cob/patch/Patch";
 import type { Release } from "@bindings/cob/release/Release";
@@ -214,6 +215,16 @@ export const cachedSearchAliases = cached(
   (...[query]) => `search_aliases:${query}`,
   { max: 200, ttl: 60_000 },
 );
+
+// The search by alias, with the keys of `named` found by the name given with
+// each. One backend call, not cached: it reads the alias stores once per key
+// of `named`.
+export async function searchPeopleNamed(
+  query: string,
+  named: NamedKey[],
+): Promise<AliasSuggestion[]> {
+  return withTestBackend(tauri.invoke, "search_people", { query, named });
+}
 
 const MENTION_CANDIDATE_TAKE = 200;
 

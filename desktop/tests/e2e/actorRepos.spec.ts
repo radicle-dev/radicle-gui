@@ -67,9 +67,14 @@ test("an actor's repository is not offered as a mention", async ({
   await page.getByPlaceholder("Leave a comment").click();
   await page.keyboard.insertText("@tulips");
 
-  const suggestions = page.locator(".suggestion");
-  await expect(suggestions.filter({ hasText: "tulips" })).toHaveCount(1);
-  await expect(suggestions.filter({ hasText: "tulips-keeper" })).toHaveCount(0);
+  // The person named "tulips-keeper" is offered too, so only the
+  // repositories among the suggestions are counted.
+  const repos = page
+    .locator(".suggestion")
+    .filter({ has: page.getByRole("img", { name: "icon-repository" }) });
+  await expect(repos).toHaveCount(1);
+  await expect(repos).toContainText("tulips");
+  await expect(repos).not.toContainText("tulips-keeper");
 });
 
 test("adding an actor's repository says it is here already", async ({

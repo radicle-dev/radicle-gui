@@ -4,7 +4,7 @@ use std::str::FromStr;
 use radicle::node;
 use radicle::node::{Alias, AliasStore, NodeId};
 
-use crate::cobs::AliasSuggestion;
+use crate::cobs::{AliasSuggestion, NamedKey};
 use crate::config::Config;
 use crate::error::Error;
 
@@ -63,6 +63,17 @@ pub trait Profile {
     }
 
     fn search_aliases(&self, query: Option<String>) -> Vec<AliasSuggestion> {
+        self.search_people(query, Vec::new())
+    }
+
+    /// The people `query` finds, best match first, at most
+    /// `ALIAS_SEARCH_LIMIT` of them: the followed nodes, the local node and
+    /// the nodes known under exactly that alias, where the alias matches, and
+    /// the keys of `named` where the name given with each matches. A person
+    /// takes the better of the two matches. Blocked nodes are left out of
+    /// both. Reads the follow policies, the two alias stores for the query,
+    /// and the alias stores once per key of `named` not found by its alias.
+    fn search_people(&self, query: Option<String>, named: Vec<NamedKey>) -> Vec<AliasSuggestion> {
         let p = self.profile();
         let query = query.unwrap_or_default();
         let query = query.trim();
@@ -104,11 +115,29 @@ pub trait Profile {
         }
 
         let needle = query.to_lowercase();
+        let aliases = p.aliases();
+        let mut names = BTreeMap::new();
+        // Only a key whose name matches is added, so that a name never
+        // brings in a key by an alias the search above did not find it by.
+        for NamedKey { did, name } in named {
+            if rank_name(&name, &needle, false).is_none() {
+                continue;
+            }
+            let nid = *did.as_key();
+            candidates.entry(nid).or_insert_with(|| aliases.alias(&nid));
+            names.insert(nid, name);
+        }
+
         let mut matches = candidates
             .into_iter()
             .filter(|(nid, _)| !blocked.contains(nid))
             .filter_map(|(nid, alias)| {
-                let rank = rank_alias(alias.as_ref(), &needle, followed.contains(&nid))?;
+                let followed = followed.contains(&nid);
+                let by_alias = rank_alias(alias.as_ref(), &needle, followed);
+                let by_name = names
+                    .get(&nid)
+                    .and_then(|name| rank_name(name, &needle, followed));
+                let rank = by_alias.into_iter().chain(by_name).min()?;
 
                 Some((rank, alias.clone(), nid))
             })
@@ -167,14 +196,39 @@ fn rank_alias(alias: Option<&Alias>, needle: &str, followed: bool) -> Option<u8>
     Some(position * 2 + u8::from(!followed))
 }
 
+/// As `rank_alias`, for a profile's display name. A name has words where an
+/// alias has none, so the start of any word counts as the start. An empty
+/// needle matches no name: the people listed before anything is typed are
+/// the ones known by alias.
+fn rank_name(name: &str, needle: &str, followed: bool) -> Option<u8> {
+    if needle.is_empty() {
+        return None;
+    }
+    let name = name.to_lowercase();
+    let position = if name == needle {
+        0
+    } else if name.starts_with(needle)
+        || name.split_whitespace().any(|word| word.starts_with(needle))
+    {
+        1
+    } else if name.contains(needle) {
+        2
+    } else {
+        return None;
+    };
+
+    Some(position * 2 + u8::from(!followed))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test {
     use std::str::FromStr;
 
     use radicle::crypto::{Seed, Signer, SigningKey};
-    use radicle::node::{Alias, config};
+    use radicle::node::{Alias, NodeId, config};
 
+    use crate::cobs::NamedKey;
     use crate::config::Config;
     use crate::{AppState, Profile, test};
 
@@ -229,6 +283,76 @@ mod test {
         assert_eq!(search("alice"), vec![node(1)]);
         assert_eq!(search("ali"), vec![node(1), node(2)]);
         assert_eq!(search(""), vec![node(1), node(2), state.profile.public_key]);
+    }
+
+    #[test]
+    fn search_people() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = test::profile(tmp.path(), [0xff; 32]);
+        let mut policies = profile.policies_mut().unwrap();
+        policies
+            .follow(&node(1), Some(&Alias::from_str("alice").unwrap()))
+            .unwrap();
+        policies
+            .follow(&node(2), Some(&Alias::from_str("laptop").unwrap()))
+            .unwrap();
+        policies
+            .follow(&node(3), Some(&Alias::from_str("desk").unwrap()))
+            .unwrap();
+        policies
+            .set_follow_policy(&node(3), radicle::node::policy::Policy::Block)
+            .unwrap();
+        drop(policies);
+        let state = AppState { profile };
+        let named = |names: &[(u8, &str)]| {
+            names
+                .iter()
+                .map(|(seed, name)| NamedKey {
+                    did: node(*seed).into(),
+                    name: (*name).to_owned(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let search = |query: &str, names: &[(u8, &str)]| {
+            Profile::search_people(&state, Some(query.to_string()), named(names))
+                .into_iter()
+                .map(|suggestion| *suggestion.did.as_key())
+                .collect::<Vec<_>>()
+        };
+
+        // Without names it is the search by alias.
+        assert_eq!(search("ali", &[]), vec![node(1)]);
+        // A name finds a key its alias does not, followed or unknown.
+        assert_eq!(
+            search("adams", &[(2, "Eve Adams"), (4, "Eve Adams")]),
+            vec![node(2), node(4)]
+        );
+        // The start of any word of a name counts as its start, so it comes
+        // before a followed key that only holds the text.
+        assert_eq!(
+            search("adams", &[(2, "Les Madams"), (4, "Eve Adams")]),
+            vec![node(4), node(2)]
+        );
+        // A name match takes its place among the alias matches: the whole
+        // name before the start of an alias.
+        assert_eq!(search("ali", &[(4, "Ali")]), vec![node(4), node(1)]);
+        // A key takes the better of its alias and its name: the followed key
+        // named the same comes first, though its alias only starts with it.
+        assert_eq!(
+            search("ali", &[(1, "Ali"), (4, "Ali")]),
+            vec![node(1), node(4)]
+        );
+        // So does the start of the whole name, across its words.
+        assert_eq!(
+            search("eve a", &[(2, "Steve Abbot"), (4, "Eve Adams")]),
+            vec![node(4), node(2)]
+        );
+        // With nothing typed a name adds nobody.
+        assert_eq!(search("", &[(4, "Eve Adams")]), search("", &[]));
+        // A name that does not match finds nobody.
+        assert_eq!(search("adams", &[(4, "Eve")]), Vec::<NodeId>::new());
+        // A blocked key is left out, whatever its name.
+        assert_eq!(search("adams", &[(3, "Eve Adams")]), Vec::<NodeId>::new());
     }
 
     #[test]
