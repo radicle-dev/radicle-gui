@@ -4,6 +4,7 @@ import type { ActorKey } from "./ActorKey";
 import type { ActorKind } from "./ActorKind";
 import type { ActorProfile } from "./ActorProfile";
 import type { ActorRevision } from "./ActorRevision";
+import type { ProfileRefusal } from "./ProfileRefusal";
 
 /**
  * An actor as Desktop shows it: the local one, or one the local key may
@@ -41,6 +42,14 @@ export type ActorInfo = {
    * The profile file cannot be read; a save replaces it.
    */
   profileUnreadable: boolean;
+  /**
+   * Why a save would refuse `profile` as the file holds it, naming the
+   * field; unset when a save would accept it. Such a profile shows in
+   * place of no key, so other people see the alias. It still comes with
+   * the actor: the user's own is theirs to fix, and a page that shows
+   * another person's leaves it out.
+   */
+  profileRefused?: ProfileRefusal;
   /**
    * The commit the profile was read from.
    */

@@ -147,7 +147,7 @@ fn read_file(json: &[u8]) -> ProfileFile {
 /// The profile `json` reads as, which the case expects to be one.
 fn read_back(json: &[u8]) -> ReadProfile {
     match read_file(json) {
-        ProfileFile::Read(read) => *read,
+        ProfileFile::Read(read) | ProfileFile::Refused(read, _) => *read,
         other => panic!("expected a profile, got {other:?}"),
     }
 }
@@ -547,4 +547,108 @@ fn a_picture_only_a_merged_version_has_comes_along() {
     let mine = saved(&repo, None, profile("alice"), avatar(other_bytes), &[]).unwrap();
     let merged = saved(&repo, Some(&mine), named(), none(), &[theirs]).unwrap();
     assert_eq!(file(&repo, &merged, "avatar.png"), other_bytes);
+}
+
+#[test]
+fn a_refusal_names_the_field_and_the_link() {
+    let refused = |profile: ActorProfile| {
+        let refusal = profile.refusal().unwrap();
+        (refusal.field, refusal.link)
+    };
+    let links = |urls: &[&str]| ActorProfile {
+        links: urls
+            .iter()
+            .map(|url| ProfileLink {
+                url: url.to_string(),
+                label: None,
+            })
+            .collect(),
+        ..profile("alice")
+    };
+
+    assert!(profile("alice").refusal().is_none());
+    assert_eq!(refused(profile(" ")), (ProfileField::DisplayName, None));
+    assert_eq!(
+        refused(ActorProfile {
+            timezone: Some("a".repeat(256)),
+            ..profile("alice")
+        }),
+        (ProfileField::Timezone, None)
+    );
+    assert_eq!(
+        refused(ActorProfile {
+            banner: Some("a\u{200b}.png".to_string()),
+            ..profile("alice")
+        }),
+        (ProfileField::Banner, None)
+    );
+
+    // A link is named by its place among those that are displayed: one
+    // whose address shows nothing is not, and has no place itself.
+    assert_eq!(
+        refused(links(&["https://a.example", "javascript:alert(1)"])),
+        (
+            ProfileField::Links,
+            Some(RefusedLink {
+                place: 1,
+                part: LinkPart::Url
+            })
+        )
+    );
+    let long_label = ActorProfile {
+        links: vec![ProfileLink {
+            url: "https://a.example".to_string(),
+            label: Some("a".repeat(65)),
+        }],
+        ..profile("alice")
+    };
+    assert_eq!(
+        refused(long_label),
+        (
+            ProfileField::Links,
+            Some(RefusedLink {
+                place: 0,
+                part: LinkPart::Label
+            })
+        )
+    );
+    assert_eq!(
+        refused(links(&[
+            "https://a.example",
+            "\u{200b}",
+            "https://b\u{200b}.example"
+        ])),
+        (ProfileField::Links, None)
+    );
+    assert_eq!(
+        refused(ActorProfile {
+            links: links(&["https://a.example"; 17]).links,
+            ..profile("alice")
+        }),
+        (ProfileField::Links, None)
+    );
+
+    // The names are the file's, which is what the form goes by.
+    assert_eq!(
+        serde_json::to_value(profile(" ").refusal().unwrap()).unwrap(),
+        serde_json::json!({ "field": "displayName", "message": "display name is required" })
+    );
+}
+
+#[test]
+fn a_file_a_save_would_refuse_is_read_as_refused() {
+    // The address is checked before it is cleaned, and comes back cleaned.
+    let file =
+        serde_json::json!({ "version": 1, "displayName": "alice", "avatar": "a\u{200b}.png" });
+
+    let ProfileFile::Refused(read, refusal) = read_file(file.to_string().as_bytes()) else {
+        panic!("the profile is refused");
+    };
+
+    assert_eq!(refusal.field, ProfileField::Avatar);
+    assert_eq!(read.profile.avatar.as_deref(), Some("a.png"));
+    assert!(matches!(
+        read_file(br#"{ "version": 1, "displayName": "alice" }"#),
+        ProfileFile::Read(_)
+    ));
 }

@@ -131,6 +131,31 @@ test("what this version cannot read of the profile is said", async ({
   await expect(page.getByText("A profile with no name")).toBeHidden();
 });
 
+test("a profile a save would refuse is not shown before joining", async ({
+  page,
+  peer: _peer,
+}) => {
+  await page.route(/\/joinable_actor$/, route =>
+    route.fulfill({
+      json: profileAnswer({
+        profileRefused: {
+          field: "links",
+          message: "at most 16 links are allowed",
+        },
+      }),
+    }),
+  );
+  await openJoinForm(page);
+
+  await page.getByPlaceholder(/^Profile ID/).fill(profileRid);
+
+  await expect(
+    page.getByText(/Its profile breaks the limits a profile has to keep/),
+  ).toBeVisible();
+  await expect(page.getByText("Alice Liddell")).toBeHidden();
+  await expect(page.getByText("laptop")).toBeVisible();
+});
+
 test("a profile that is not on this device gets no code", async ({
   page,
   peer: _peer,

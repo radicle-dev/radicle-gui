@@ -1,5 +1,6 @@
 import type { ActorProfile } from "@bindings/actor/ActorProfile";
 import type { ProfileLink } from "@bindings/actor/ProfileLink";
+import type { ProfileRefusal } from "@bindings/actor/ProfileRefusal";
 
 // The form holds every field as a string, so an empty one reads as unset
 // when the profile is sent. A link row has an id of its own, so a removed
@@ -56,6 +57,54 @@ export function fieldValue(
   }
 
   return (profile?.[field] ?? "").trim();
+}
+
+// Where a refusal still holds in a form.
+export interface StillRefused {
+  field: MergeField;
+  // For a refusal about one link, whether each of the form's rows is that
+  // link, by the row's index. Unset for any other refusal.
+  rows?: boolean[];
+}
+
+// The field a save refuses `opened` for, for as long as the form holds there
+// what it opened with; undefined once that is changed. `opened` is cleaned,
+// so the field may look fine in the form: an address with a character that
+// does not show reads as one without it, which is a different address.
+// `typed` is the form as a profile, `rows` its links as typed, with those
+// that are still empty, and `repicked` says that the picture the refusal is
+// about was chosen again.
+//
+// A refusal about one link holds on the rows that still have that link: a
+// refused address whatever else changes in the row, so that an edit to a
+// label never lifts it; a refused label only while the row is as it opened.
+export function stillRefused(
+  refusal: ProfileRefusal,
+  opened: ActorProfile,
+  typed: ActorProfile,
+  rows: ProfileLink[],
+  repicked: boolean,
+): StillRefused | undefined {
+  // The backend names a field as the form does.
+  const field: MergeField = refusal.field;
+
+  const link = refusal.link && opened.links?.[refusal.link.place];
+  if (field === "links" && refusal.link && link) {
+    const labelToo = refusal.link.part === "label";
+    const refused = rows.map(
+      row =>
+        row.url.trim() === link.url &&
+        (!labelToo || (row.label?.trim() ?? "") === (link.label ?? "")),
+    );
+
+    return refused.some(Boolean) ? { field, rows: refused } : undefined;
+  }
+
+  if (repicked || fieldValue(typed, field) !== fieldValue(opened, field)) {
+    return undefined;
+  }
+
+  return { field };
 }
 
 // A field that differs between this device's version and another's: one

@@ -147,6 +147,15 @@
   </button>
 {/snippet}
 
+{#snippet otherFiles(fork: { name: string; otherFiles: boolean })}
+  {#if fork.otherFiles}
+    <span class="txt-body-m-regular">
+      The version on {fork.name} also changed other files in the repository. Saving
+      here leaves them out; they stay in the history.
+    </span>
+  {/if}
+{/snippet}
+
 {#each forks as fork (fork.did)}
   <Notice icon="warning" title={`Also edited on ${fork.name}`} tone="warning">
     {#if fork.profileNewer}
@@ -154,6 +163,13 @@
         The version on {fork.name} was written by a newer Desktop, so this one cannot
         replace it. Save the profile from {fork.name}.
       </span>
+    {:else if !fork.profile}
+      <span class="txt-body-m-regular">
+        That version's profile cannot be shown, so nothing of it is compared.
+        Saving replaces it.
+      </span>
+
+      {@render otherFiles(fork)}
     {:else}
       <span class="lead txt-body-m-regular">
         {#if fork.differences.some(d => d.changedOn === "both")}
@@ -185,30 +201,27 @@
         </div>
       {/if}
 
-      {#if fork.otherFiles}
-        <span class="txt-body-m-regular">
-          The version on {fork.name} also changed other files in the repository. Saving
-          here leaves them out; they stay in the history.
-        </span>
-      {/if}
+      {@render otherFiles(fork)}
     {/if}
 
-    <div class="raw">
-      <Button
-        variant="naked"
-        styleHeight="1.75rem"
-        onclick={() =>
-          show({
-            component: ProfileVersionModal,
-            props: {
-              name: fork.name,
-              head: fork.head,
-              profile: fork.profile,
-              changes: fork.changes,
-            },
-          })}>
-        <Icon name="code" />View raw changes
-      </Button>
-    </div>
+    {#if fork.profile}
+      <div class="raw">
+        <Button
+          variant="naked"
+          styleHeight="1.75rem"
+          onclick={() =>
+            show({
+              component: ProfileVersionModal,
+              props: {
+                name: fork.name,
+                head: fork.head,
+                profile: fork.profile,
+                changes: fork.changes,
+              },
+            })}>
+          <Icon name="code" />View raw changes
+        </Button>
+      </div>
+    {/if}
   </Notice>
 {/each}

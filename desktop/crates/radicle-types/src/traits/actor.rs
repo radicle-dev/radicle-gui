@@ -187,7 +187,7 @@ pub trait Actor: Repo {
         // `actor` did not read.
         if current.head.is_none()
             && let Some(parent) = &parent
-            && let actor::ProfileFile::Read(read) =
+            && let actor::ProfileFile::Read(read) | actor::ProfileFile::Refused(read, _) =
                 actor::read_profile(&repo.backend, parent.id().into())?
             && read.newer
         {
@@ -934,7 +934,6 @@ fn actor_by_identity<A: Actor + ?Sized>(
         log::warn!("Not able to read the profile of {}: {e}", repo.id);
         actor::ProfileFile::Unreadable
     });
-
     actor_shown(actor, repo, history, resolved, head, read)
 }
 
@@ -963,10 +962,13 @@ fn actor_shown<A: Actor + ?Sized>(
         .last()
         .expect("a resolved history has a revision")
         .doc;
-    let (file, profile_newer, profile_unreadable) = match read {
-        actor::ProfileFile::Read(read) => (Some(read.profile.clone()), read.newer, false),
-        actor::ProfileFile::Unreadable => (None, false, true),
-        actor::ProfileFile::Missing => (None, false, false),
+    let (file, profile_newer, profile_unreadable, profile_refused) = match read {
+        actor::ProfileFile::Read(read) => (Some(read.profile), read.newer, false, None),
+        actor::ProfileFile::Refused(read, refusal) => {
+            (Some(read.profile), read.newer, false, Some(refusal))
+        }
+        actor::ProfileFile::Unreadable => (None, false, true, None),
+        actor::ProfileFile::Missing => (None, false, false, None),
     };
     let key_of = key_shown(actor);
     let keys: Vec<ActorKey> = resolved.keys.iter().map(&key_of).collect();
@@ -989,6 +991,7 @@ fn actor_shown<A: Actor + ?Sized>(
         profile: file,
         profile_newer,
         profile_unreadable,
+        profile_refused,
         head,
         pending,
         forks,
@@ -1033,17 +1036,22 @@ fn forks(
 ) -> Result<Vec<ActorFork>, Error> {
     let default_branch = doc.project()?.default_branch().clone();
     let head = git::raw::Oid::from(head);
+    // Whether the file at `commit` is from a newer client, and its profile if
+    // it is one to show: a profile a save would refuse is not.
     let profile_at = |commit: git::raw::Oid| {
         Ok::<_, actor::Error>(match actor::read_profile(&repo.backend, commit.into())? {
-            actor::ProfileFile::Read(read) => Some(*read),
-            actor::ProfileFile::Unreadable | actor::ProfileFile::Missing => None,
+            actor::ProfileFile::Read(read) => (read.newer, Some(read.profile)),
+            actor::ProfileFile::Refused(read, _) => (read.newer, None),
+            actor::ProfileFile::Unreadable | actor::ProfileFile::Missing => (false, None),
         })
     };
     let fork = |did: Did, tip: git::raw::Oid| {
         if tip == head || repo.backend.graph_descendant_of(head, tip)? {
             return Ok(None);
         }
-        let theirs = profile_at(tip)?;
+        // A version with no profile to show stays in the list: the save that
+        // replaces it takes it as a parent.
+        let (profile_newer, theirs) = profile_at(tip)?;
         // Two versions that each merged the other split at several commits,
         // and none of them is where both started from.
         let split = match repo.backend.merge_bases(head, tip) {
@@ -1055,10 +1063,11 @@ fn forks(
             }
         };
         // A newer profile is read without the fields this version does not
-        // know, which is not what the two versions started from.
-        let base = match split {
-            Some(split) => profile_at(split)?.filter(|read| !read.newer),
-            None => None,
+        // know, which is not what the two versions started from. One a save
+        // would refuse is not shown either.
+        let base = match split.map(profile_at).transpose()? {
+            Some((false, base)) => base,
+            _ => None,
         };
         // With no commit to count from, the other files are those that
         // differ from the version shown.
@@ -1070,18 +1079,16 @@ fn forks(
             .deltas()
             .any(|delta| delta.new_file().path() != Some(Path::new(PROFILE_PATH)));
         let changes = match (&base, &theirs) {
-            (Some(base), Some(theirs)) => {
-                Some(actor::profile_changes(&base.profile, &theirs.profile)?)
-            }
+            (Some(base), Some(theirs)) => Some(actor::profile_changes(base, theirs)?),
             _ => None,
         };
 
         Ok::<_, actor::Error>(Some(ActorFork {
             did,
             head: tip.into(),
-            profile_newer: theirs.as_ref().is_some_and(|read| read.newer),
-            profile: theirs.map(|read| read.profile),
-            base: base.map(|read| read.profile),
+            profile_newer,
+            profile: theirs,
+            base,
             changes,
             other_files,
         }))
@@ -1273,7 +1280,13 @@ fn edited_fields(
     let whole = |commit: &git::raw::Commit| {
         Ok::<_, git::raw::Error>(
             match actor::read_profile(&repo.backend, commit.id().into())? {
-                actor::ProfileFile::Read(read) if !read.newer => Some(Some(read.profile)),
+                // A version a save would refuse still changed fields, and
+                // only their names are told.
+                actor::ProfileFile::Read(read) | actor::ProfileFile::Refused(read, _)
+                    if !read.newer =>
+                {
+                    Some(Some(read.profile))
+                }
                 actor::ProfileFile::Missing => Some(None),
                 _ => None,
             },
@@ -1453,11 +1466,11 @@ fn shown_profile(repo: &Repository) -> Option<ShownProfile> {
         }
     };
     let shown = actor::read_profile(&repo.backend, head).and_then(|file| match file {
-        actor::ProfileFile::Read(read) if read.valid => {
+        actor::ProfileFile::Read(read) => {
             actor::with_shown_pictures(&repo.backend, head, read.profile).map(Some)
         }
-        actor::ProfileFile::Read(_) => {
-            skipped("a save would refuse it");
+        actor::ProfileFile::Refused(_, refusal) => {
+            skipped(&format!("a save would refuse it, {}", refusal.message));
             Ok(None)
         }
         actor::ProfileFile::Unreadable => {

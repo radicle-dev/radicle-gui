@@ -451,6 +451,34 @@ fn a_profile_file_that_cannot_be_read_stops_the_page_but_not_the_preview() {
 }
 
 #[test]
+fn a_profile_a_save_would_refuse_says_so_before_a_join() {
+    let (tmp, state, rid) = actor_state();
+    let other = AppState {
+        profile: test::profile(&tmp.path().join("other"), [0xee; 32]),
+    };
+    copy_dir(
+        &radicle::storage::git::paths::repository(&state.profile.storage, &rid),
+        &radicle::storage::git::paths::repository(&other.profile.storage, &rid),
+    );
+    let repo = other.profile.storage.repository(rid).unwrap();
+    receive_profile(
+        &repo,
+        &serde_json::json!({ "version": 1, "displayName": "a".repeat(256) }),
+        &[],
+    );
+
+    let shown = other.joinable_actor(rid).unwrap();
+
+    // The preview is told why, so it can leave the profile out.
+    assert_eq!(
+        shown.profile_refused.unwrap().field,
+        actor::ProfileField::DisplayName
+    );
+    assert!(!shown.profile_unreadable);
+    assert_eq!(shown.keys.len(), 1);
+}
+
+#[test]
 fn only_the_proposer_withdraws_and_the_others_reject() {
     let (_tmp, state, rid) = actor_state();
     let other = key(0xee);
@@ -2080,6 +2108,84 @@ fn a_split_from_a_newer_profile_is_not_told_from_a_trimmed_one() {
 }
 
 #[test]
+fn a_version_a_save_would_refuse_is_not_shown_and_a_save_replaces_it() {
+    let (_tmp, state, rid) = actor_state();
+    let other = key(0xee);
+    share_with(&state, rid, &other, 1);
+    let repo = state.profile.storage.repository(rid).unwrap();
+
+    let theirs = their_version(&repo, &other, r#"{"version": 1, "displayName": " "}"#);
+
+    // The version is reported, with nothing of it to show or compare.
+    let split = state.actor().unwrap().unwrap();
+    assert_eq!(split.forks.len(), 1);
+    assert_eq!(split.forks[0].head, theirs);
+    assert!(split.forks[0].profile.is_none());
+    assert!(split.forks[0].changes.is_none());
+    assert!(!split.forks[0].profile_newer);
+
+    // The save descends from it, so the canonical branch moves.
+    let saved = state
+        .update_actor_profile(named("bob"), Default::default(), quiet())
+        .unwrap();
+    assert!(saved.forks.is_empty());
+    let canonical = oid(&repo, "refs/heads/main").unwrap();
+    assert!(repo.backend.graph_descendant_of(canonical, theirs).unwrap());
+}
+
+#[test]
+fn a_newer_version_a_save_would_refuse_still_stops_the_save() {
+    let (_tmp, state, rid) = actor_state();
+    let other = key(0xee);
+    share_with(&state, rid, &other, 1);
+    let repo = state.profile.storage.repository(rid).unwrap();
+
+    // A later version may allow what this one refuses.
+    let long = "a".repeat(256);
+    their_version(
+        &repo,
+        &other,
+        &format!(r#"{{"version": 2, "displayName": "{long}", "later": true}}"#),
+    );
+
+    let split = state.actor().unwrap().unwrap();
+    assert!(split.forks[0].profile_newer);
+    assert!(split.forks[0].profile.is_none());
+
+    let refused = state
+        .update_actor_profile(named("bob"), Default::default(), quiet())
+        .unwrap_err();
+    assert!(matches!(refused, Error::Actor(actor::Error::ProfileNewer)));
+}
+
+#[test]
+fn a_split_from_a_profile_a_save_would_refuse_is_not_told_from_it() {
+    let (_tmp, state, rid) = actor_state();
+    let other = key(0xee);
+    share_with(&state, rid, &other, 1);
+    let repo = state.profile.storage.repository(rid).unwrap();
+
+    // Both versions start from a profile that breaks the limits.
+    let long = "a".repeat(256);
+    let invalid = their_version(
+        &repo,
+        &other,
+        &format!(r#"{{"version": 1, "displayName": "{long}"}}"#),
+    );
+    moved_to(&repo, &state, invalid);
+    their_version(&repo, &other, r#"{"version": 1, "displayName": "carol"}"#);
+
+    let split = state.actor().unwrap().unwrap();
+    assert_eq!(split.forks.len(), 1);
+    assert_eq!(
+        split.forks[0].profile.as_ref().unwrap().display_name,
+        "carol"
+    );
+    assert!(split.forks[0].base.is_none());
+    assert!(split.forks[0].changes.is_none());
+}
+
+#[test]
 fn a_branch_that_cannot_be_walked_does_not_hide_the_profile() {
     let (_tmp, state, rid) = actor_state();
     let other = key(0xee);
@@ -3063,6 +3169,61 @@ fn receive_profile(
         .unwrap();
     git.reference("refs/heads/main", commit, true, "fetch")
         .unwrap();
+}
+
+#[test]
+fn the_keys_own_actor_says_when_a_save_would_refuse_its_profile() {
+    let (_tmp, state, rid) = actor_state();
+    let repo = state.profile.storage.repository(rid).unwrap();
+    assert!(state.actor().unwrap().unwrap().profile_refused.is_none());
+
+    // The profile still comes with it, for the editor to fix.
+    let long = "a".repeat(256);
+    receive_profile(
+        &repo,
+        &serde_json::json!({ "version": 1, "displayName": long }),
+        &[],
+    );
+    let shown = state.actor().unwrap().unwrap();
+    assert_eq!(
+        shown.profile_refused,
+        Some(actor::ProfileRefusal {
+            field: actor::ProfileField::DisplayName,
+            link: None,
+            message: "display name cannot exceed 255 characters".to_string(),
+        })
+    );
+    assert!(!shown.profile_unreadable);
+    assert_eq!(shown.profile.unwrap().display_name, long);
+
+    // A save from this device is what fixes it.
+    let saved = state
+        .update_actor_profile(named("alice"), Default::default(), quiet())
+        .unwrap();
+    assert!(saved.profile_refused.is_none());
+    assert!(state.key_profiles().unwrap().profiles.contains_key(&rid));
+}
+
+#[test]
+fn a_newer_profile_a_save_would_refuse_is_never_saved_over() {
+    let (_tmp, state, rid) = actor_state();
+    let repo = state.profile.storage.repository(rid).unwrap();
+
+    // A later version may allow what this one refuses.
+    receive_profile(
+        &repo,
+        &serde_json::json!({ "version": 2, "displayName": "a".repeat(256), "later": true }),
+        &[],
+    );
+
+    let shown = state.actor().unwrap().unwrap();
+    assert!(shown.profile_newer);
+    assert!(shown.profile_refused.is_some());
+
+    let refused = state
+        .update_actor_profile(named("alice"), Default::default(), quiet())
+        .unwrap_err();
+    assert!(matches!(refused, Error::Actor(actor::Error::ProfileNewer)));
 }
 
 #[test]

@@ -12,19 +12,20 @@ export type ActorFork = {
    */
   head: string;
   /**
-   * Unset when that version holds no profile this Desktop can read.
+   * Unset when that version holds no profile this Desktop can read, or
+   * one a save would refuse.
    */
   profile?: ActorProfile;
   /**
    * The profile as it was where the two versions split. Unset when they
    * split at no one commit, or that commit holds no profile this Desktop
-   * can read in full.
+   * can read in full, or one a save would refuse.
    */
   base?: ActorProfile;
   /**
    * What that version changed since the two split, as a unified diff of
-   * the profile cleaned as it is for display. Unset when `base` is, or
-   * that version holds no profile this Desktop can read.
+   * the profile cleaned as it is for display. Unset when `base` or
+   * `profile` is.
    */
   changes?: string;
   /**

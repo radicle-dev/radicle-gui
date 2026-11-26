@@ -5,15 +5,16 @@
   import debounce from "lodash/debounce";
 
   import { writeToClipboard } from "@app/lib/invoke";
+  import { profileName } from "@app/lib/keyProfiles.svelte";
   import { labs } from "@app/lib/labs";
   import { entityUrl } from "@app/lib/mentions";
   import * as router from "@app/lib/router";
   import { didFromPublicKey, explorerHost, truncateDid } from "@app/lib/utils";
 
-  import ActorAvatar from "@app/components/ActorAvatar.svelte";
   import Button from "@app/components/Button.svelte";
   import DropdownListItem from "@app/components/DropdownListItem.svelte";
   import Icon from "@app/components/Icon.svelte";
+  import KeyAvatar from "@app/components/KeyAvatar.svelte";
   import Popover from "@app/components/Popover.svelte";
   import { closeFocused } from "@app/components/Popover.svelte";
 
@@ -23,6 +24,10 @@
   }
 
   const { config, actor }: Props = $props();
+
+  // This device as every row shows its key: by its profile, when it has one
+  // to show.
+  const name = $derived(profileName(config.publicKey) || config.alias);
 
   let popoverExpanded: boolean = $state(false);
   let copyIcon: "copy" | "checkmark" = $state("copy");
@@ -38,10 +43,10 @@
       styleWidth="100%"
       styleJustifyContent="flex-start"
       active={popoverExpanded}
+      ariaLabel={`Your identity: ${name}`}
       {onclick}>
-      <!-- A profile looks the same on each of its devices. -->
-      <ActorAvatar {actor} fallbackId={config.publicKey} styleWidth="1rem" />
-      <span class="label">{actor?.profile?.displayName || config.alias}</span>
+      <KeyAvatar nodeId={config.publicKey} styleWidth="1rem" />
+      <span class="label">{name}</span>
       <span class="label" style:color="var(--color-text-tertiary)">
         <Icon name={popoverExpanded ? "chevron-up" : "chevron-down"} />
       </span>
