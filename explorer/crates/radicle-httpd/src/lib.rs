@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(unix)]
-use tokio::signal::unix::{signal, SignalKind};
+use tokio::signal::unix::{signal, Signal, SignalKind};
 
 use anyhow::Context as _;
 use axum::body::Body;
@@ -23,6 +23,7 @@ use axum_listener::{DualAddr, DualListener};
 use hyper::body::Body as _;
 use hyper::header::CONTENT_TYPE;
 use hyper::Method;
+use tokio_util::sync::CancellationToken;
 use tower_http::cors;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
@@ -92,6 +93,8 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         tracing::warn!("Unable to set open file limit: {e}");
     }
 
+    let termination = TerminationSignals::register()?;
+
     let listener = DualListener::bind(&options.listen).await?;
     tracing::info!("listening on {:?}", &options.listen);
 
@@ -157,9 +160,70 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                 )
         ).into_make_service_with_connect_info::<DualAddr>();
 
-    axum::serve(listener, app)
-        .await
-        .map_err(anyhow::Error::from)
+    let drained = CancellationToken::new();
+    let server =
+        axum::serve(listener, app).with_graceful_shutdown(drained.clone().cancelled_owned());
+
+    tokio::select! {
+        result = server => result.map_err(anyhow::Error::from),
+        () = drain(termination, drained) => Ok(()),
+    }
+}
+
+/// Start the drain on the first termination signal. Resolves on the second,
+/// which cuts the drain short.
+async fn drain(mut termination: TerminationSignals, drained: CancellationToken) {
+    let first = termination.recv().await;
+    tracing::info!(
+        "Received {first}, draining in-flight requests; send SIGTERM or SIGINT (Ctrl-C) again to exit immediately"
+    );
+    drained.cancel();
+
+    let second = termination.recv().await;
+    tracing::warn!("Received {second} while draining, exiting with requests still in flight");
+}
+
+/// SIGTERM and SIGINT handlers. They are registered before the listener is
+/// bound, so that a signal during startup does not terminate the process, and
+/// kept for the whole drain, so that a second signal can cut it short.
+#[cfg(unix)]
+struct TerminationSignals {
+    sigterm: Signal,
+    sigint: Signal,
+}
+
+#[cfg(unix)]
+impl TerminationSignals {
+    fn register() -> anyhow::Result<Self> {
+        Ok(Self {
+            sigterm: signal(SignalKind::terminate())
+                .context("Unable to register SIGTERM handler")?,
+            sigint: signal(SignalKind::interrupt()).context("Unable to register SIGINT handler")?,
+        })
+    }
+
+    /// Wait for the next termination signal, yielding its name.
+    async fn recv(&mut self) -> &'static str {
+        tokio::select! {
+            _ = self.sigterm.recv() => "SIGTERM",
+            _ = self.sigint.recv() => "SIGINT",
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct TerminationSignals;
+
+#[cfg(not(unix))]
+impl TerminationSignals {
+    fn register() -> anyhow::Result<Self> {
+        Ok(Self)
+    }
+
+    async fn recv(&mut self) -> &'static str {
+        let _ = tokio::signal::ctrl_c().await;
+        "SIGINT"
+    }
 }
 
 /// Create a router consisting of other sub-routers.

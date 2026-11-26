@@ -1,4 +1,5 @@
 use std::num::NonZeroUsize;
+use std::time::Duration;
 use std::{collections::HashMap, process};
 
 use anyhow::bail;
@@ -39,8 +40,7 @@ Environment
                                      Unrecognised values fall back to "text".
 "#;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     // SAFETY: The logger is only initialized once.
     httpd::logger::init().unwrap();
     tracing::info!("starting http daemon..");
@@ -51,13 +51,18 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let options = parse_options()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let served = runtime.block_on(httpd::run(options));
 
-    match httpd::run(options).await {
-        Ok(()) => {}
-        Err(err) => {
-            tracing::error!("Fatal: {:#}", err);
-            process::exit(1);
-        }
+    // Do not wait for blocking tasks, e.g., repository reads, which can run
+    // for minutes after the drain.
+    runtime.shutdown_timeout(Duration::ZERO);
+
+    if let Err(err) = served {
+        tracing::error!("Fatal: {:#}", err);
+        process::exit(1);
     }
     Ok(())
 }

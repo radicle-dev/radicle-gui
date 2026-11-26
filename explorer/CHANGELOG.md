@@ -7,6 +7,10 @@
 - **404 for missing repos and objects**: Raw, git and API routes return 404
   instead of 500 for repos the node doesn't have, missing commits, blobs and
   paths, and paths of the wrong type
+- **Graceful shutdown**: On SIGTERM or SIGINT, httpd stops accepting connections
+  and lets in-flight requests finish. A second signal exits at once. The
+  supervisor's stop timeout, e.g., systemd's `TimeoutStopSec`, bounds the drain.
+  New connections are refused during the drain, so a restart can take that long
 
 ## radicle-httpd + radicle-search 0.31.0
 
