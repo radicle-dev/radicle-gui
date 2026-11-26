@@ -80,3 +80,9 @@ export function operation<A = Action>(
 ): Operation<A> {
   return { id: `op-${timestamp}`, author: by, timestamp, actions };
 }
+
+// Whose a key is when `keys` are one person's devices and every other key is
+// a person of its own.
+export function onePerson(...keys: Author[]): (did: string) => string {
+  return did => (keys.some(key => key.did === did) ? "rad:zPerson" : did);
+}

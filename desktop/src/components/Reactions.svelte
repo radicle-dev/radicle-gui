@@ -2,7 +2,7 @@
   import type { Author } from "@bindings/cob/Author";
   import type { Reaction } from "@bindings/cob/Reaction";
 
-  import { authorName } from "@app/lib/keyProfiles.svelte";
+  import { authorName, peopleOf } from "@app/lib/keyProfiles.svelte";
   import { emojiToTwemoji, publicKeyFromDid } from "@app/lib/utils";
 
   interface Props {
@@ -13,8 +13,11 @@
 
   const { reactions, currentUserNid, handleReaction }: Props = $props();
 
+  // A person who reacted from several devices is named and counted once.
   function authorsToTooltip(authors: Author[]) {
-    return authors.map(authorName).join("\n");
+    return peopleOf(authors)
+      .map(([first]) => authorName(first))
+      .join("\n");
   }
 
   function isMine(authors: Author[]) {
@@ -22,17 +25,14 @@
     return authors.some(a => publicKeyFromDid(a.did) === currentUserNid);
   }
 
-  function formatAuthor(a: Author) {
-    const pk = publicKeyFromDid(a.did);
-    if (currentUserNid && pk === currentUserNid) {
-      return "You";
-    }
-    return authorName(a);
+  function formatPerson(keys: Author[]) {
+    return isMine(keys) ? "You" : authorName(keys[0]);
   }
 
   function formatAuthors(authors: Author[]) {
-    if (authors.length > 3) return `${authors.length}`;
-    return authors.map(formatAuthor).join(", ");
+    const people = peopleOf(authors);
+    if (people.length > 3) return `${people.length}`;
+    return people.map(formatPerson).join(", ");
   }
 </script>
 

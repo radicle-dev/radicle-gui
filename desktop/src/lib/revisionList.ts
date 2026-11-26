@@ -1,6 +1,8 @@
 import type { Revision } from "@bindings/cob/patch/Revision";
 import type { Commit } from "@bindings/repo/Commit";
 
+import type { PersonOf } from "@app/lib/people";
+import { byPerson, eachKeyAlone } from "@app/lib/people";
 import type { RevisionListSettings } from "@app/lib/revisionListSettings";
 
 // How the revision picker presents a patch's revisions. Kept out of the patch
@@ -25,27 +27,24 @@ export function orderRevisions(
   revisions: Revision[],
   patchAuthorDid: string,
   settings: RevisionListSettings,
+  personOf: PersonOf = eachKeyAlone,
 ): Revision[] {
   if (!settings.groupByAuthor) {
     return settings.sortDesc ? [...revisions].reverse() : [...revisions];
   }
   // The patch author's revisions come first, then every other author's in the
   // order they first appear in the timeline. The date direction applies within
-  // each group rather than to the group order.
+  // each group rather than to the group order. An author is a person:
+  // `personOf` says whose a key is, by its DID, and left out every key is a
+  // person of its own.
+  const patchAuthor = personOf(patchAuthorDid);
 
-  const groups = new Map<string, Revision[]>();
-  for (const rev of revisions) {
-    const group = groups.get(rev.author.did);
-    if (group) group.push(rev);
-    else groups.set(rev.author.did, [rev]);
-  }
-  const orderedKeys = [...groups.keys()].sort(
-    (a, b) => Number(b === patchAuthorDid) - Number(a === patchAuthorDid),
-  );
-  return orderedKeys.flatMap(key => {
-    const group = groups.get(key) ?? [];
-    return settings.sortDesc ? [...group].reverse() : group;
-  });
+  const byPatchAuthor = (group: Revision[]) =>
+    Number(personOf(group[0].author.did) === patchAuthor);
+
+  return byPerson(revisions, rev => rev.author.did, personOf)
+    .sort((a, b) => byPatchAuthor(b) - byPatchAuthor(a))
+    .flatMap(group => (settings.sortDesc ? [...group].reverse() : group));
 }
 
 /// The commits each revision adds over the revisions before it, in the order

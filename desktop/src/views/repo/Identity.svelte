@@ -355,7 +355,7 @@
                   </span>
                 </span>
                 <span class="item-body">
-                  <NodeId {...authorForNodeId(rev.author)} />
+                  <NodeId {...authorForNodeId(rev.author)} perDevice />
                   <span class="item-title txt-overflow">{rev.title}</span>
                 </span>
                 <span class="item-meta">
@@ -427,7 +427,7 @@
                           <span class="accepted-icon">
                             <Icon name="checkmark" />
                           </span>
-                          <NodeId {...authorForNodeId(delegate)} />
+                          <NodeId {...authorForNodeId(delegate)} perDevice />
                           <span class="outcome">signed</span>
                         </div>
                       {/each}
@@ -436,7 +436,7 @@
                           <span class="rejected-icon">
                             <Icon name="close" />
                           </span>
-                          <NodeId {...authorForNodeId(delegate)} />
+                          <NodeId {...authorForNodeId(delegate)} perDevice />
                           <span class="outcome">rejected</span>
                         </div>
                       {/each}
@@ -445,7 +445,7 @@
                           <span class="pending-icon">
                             <Icon name="minus" />
                           </span>
-                          <NodeId {...authorForNodeId(delegate)} />
+                          <NodeId {...authorForNodeId(delegate)} perDevice />
                           <span class="outcome">no verdict</span>
                         </div>
                       {/each}

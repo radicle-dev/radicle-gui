@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { personOf } from "@app/lib/keyProfiles.svelte";
   import type { ReviewEntry } from "@app/lib/reviewSummary";
   import { reviewSummary, summaryTitle } from "@app/lib/reviewSummary";
   import { publicKeyFromDid } from "@app/lib/utils";
@@ -19,7 +20,7 @@
 
   const { reviews, revisionCount, borderless = false }: Props = $props();
 
-  const state = $derived(reviewSummary(reviews, revisionCount ?? 0));
+  const state = $derived(reviewSummary(reviews, revisionCount ?? 0, personOf));
 </script>
 
 <style>

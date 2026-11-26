@@ -10,6 +10,7 @@
 
   import { nodeRunning } from "@app/lib/events";
   import { invoke } from "@app/lib/invoke";
+  import { personOf } from "@app/lib/keyProfiles.svelte";
   import type { ReviewEntry } from "@app/lib/reviewSummary";
   import {
     entriesFromRevisions,
@@ -71,6 +72,7 @@
         repo.delegates.map(d => d.did),
       ),
       revisions.length,
+      personOf,
     ),
   );
   const reviews = $derived(summary.reviews);

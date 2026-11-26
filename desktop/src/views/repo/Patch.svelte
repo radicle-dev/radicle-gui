@@ -31,7 +31,11 @@
     cachedListCommits,
     invoke,
   } from "@app/lib/invoke";
-  import { authorName, profileName } from "@app/lib/keyProfiles.svelte";
+  import {
+    authorName,
+    personOf,
+    profileName,
+  } from "@app/lib/keyProfiles.svelte";
   import { scrollBehavior } from "@app/lib/motion";
   import { setPatchActivitySource } from "@app/lib/patchActivityContext";
   import { patchContributions } from "@app/lib/patchContributions";
@@ -267,7 +271,7 @@
     hiddenCommentSources.clear();
   });
 
-  const commentSources = $derived(commentSourcesOf(selectedRevision));
+  const commentSources = $derived(commentSourcesOf(selectedRevision, personOf));
 
   // Where the Changes tab's comment stepper stands. Written by that tab, read by
   // the tab bar below, which is rendered here.
@@ -295,7 +299,7 @@
   const listSettings = $derived(revisionListSettings.value);
   const revisionNumberById = $derived(revisionNumbers(orderedRevisions));
   const dropdownRevisions = $derived(
-    orderRevisions(orderedRevisions, patch.author.did, listSettings),
+    orderRevisions(orderedRevisions, patch.author.did, listSettings, personOf),
   );
 
   // One width for all rows: the columns to the left are right-aligned as a
@@ -390,18 +394,34 @@
     }
   });
 
+  function isDelegateKey(publicKey: string): boolean {
+    const did = didFromPublicKey(publicKey);
+
+    return repo.delegates.some(d => d.did === did);
+  }
+
   setPatchActivitySource({
     prefetch: () => void ensureRepoActivity(repo.rid),
     resolve: publicKey => {
       const did = didFromPublicKey(publicKey);
+      // What a person did counts from every device of theirs. Being a
+      // delegate is the key's alone.
+      const person = personOf(did);
+      const authored = (byDid: Record<string, number>) =>
+        Object.entries(byDid).reduce(
+          (sum, [key, count]) => sum + (personOf(key) === person ? count : 0),
+          0,
+        );
+
       return {
-        ...patchContributions(revisions, did),
-        isAuthor: patch.author.did === did,
-        isDelegate: repo.delegates.some(d => d.did === did),
-        patchesAuthored: patchesAuthoredByDid[did] ?? 0,
-        issuesAuthored: issuesAuthoredByDid[did] ?? 0,
+        ...patchContributions(revisions, did, personOf),
+        isAuthor: personOf(patch.author.did) === person,
+        isDelegate: isDelegateKey(publicKey),
+        patchesAuthored: authored(patchesAuthoredByDid),
+        issuesAuthored: authored(issuesAuthoredByDid),
       };
     },
+    isDelegate: isDelegateKey,
   });
 
   $effect(() => {

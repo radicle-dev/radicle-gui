@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import type { Run, TimelineEntry } from "@app/lib/timelineRuns";
 import { mergeTimeline, runKey, timelineRuns } from "@app/lib/timelineRuns";
 
-import { author, comment } from "./support/cobs";
+import { author, comment, onePerson } from "./support/cobs";
 
 const alice = author("alice");
 const bob = author("bob");
@@ -174,5 +174,55 @@ describe("runKey", () => {
     const keys = runs.map(runKey);
 
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("timelineRuns for a person with two devices", () => {
+  const laptop = author("laptop");
+  const phone = author("phone");
+  const personOf = onePerson(laptop, phone);
+  const authorOf = (data: Data) => data.by;
+
+  test("activity from both devices is one run, as the first device, listing both", () => {
+    const runs = timelineRuns(
+      [activity("a", laptop), activity("b", phone), activity("c", laptop)],
+      authorOf,
+      personOf,
+    );
+
+    expect(shape(runs)).toEqual(["[a,b,c]"]);
+    expect(runs[0]).toMatchObject({ author: laptop, keys: [laptop, phone] });
+  });
+
+  test("a run after the person's own comment from another device repeats the author", () => {
+    expect(
+      shape(
+        timelineRuns(
+          [threadEntry("t", laptop), activity("a", phone)],
+          authorOf,
+          personOf,
+        ),
+      ),
+    ).toEqual(["thread:t", "+a"]);
+  });
+
+  test("another person's activity still breaks the run", () => {
+    expect(
+      shape(
+        timelineRuns(
+          [activity("a", laptop), activity("b", bob), activity("c", phone)],
+          authorOf,
+          personOf,
+        ),
+      ),
+    ).toEqual(["a", "b", "c"]);
+  });
+
+  test("the devices stay apart when nothing says whose they are", () => {
+    expect(
+      shape(
+        timelineRuns([activity("a", laptop), activity("b", phone)], authorOf),
+      ),
+    ).toEqual(["a", "b"]);
   });
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Author } from "@bindings/cob/Author";
   import type { Config } from "@bindings/config/Config";
   import type { Placement } from "@floating-ui/dom";
   import type { ComponentProps } from "svelte";
@@ -6,15 +7,21 @@
   import UserAvatar from "@radicle-gui/ui/components/UserAvatar.svelte";
 
   import { cachedAlias, cachedConfig, writeToClipboard } from "@app/lib/invoke";
-  import { profileOf } from "@app/lib/keyProfiles.svelte";
+  import { keysOf, profileOf } from "@app/lib/keyProfiles.svelte";
   import { entityUrl } from "@app/lib/mentions";
   import { getPatchActivitySource } from "@app/lib/patchActivityContext";
   import {
     pictureFile,
     useSharedRepoImage,
   } from "@app/lib/useSharedRepoImage.svelte";
-  import { didFromPublicKey, pluralize, truncateId } from "@app/lib/utils";
+  import {
+    didFromPublicKey,
+    pluralize,
+    publicKeyFromDid,
+    truncateId,
+  } from "@app/lib/utils";
 
+  import DelegateBadge from "@app/components/DelegateBadge.svelte";
   import Icon from "@app/components/Icon.svelte";
   import KeyAvatar from "@app/components/KeyAvatar.svelte";
   import Popover from "@app/components/Popover.svelte";
@@ -33,6 +40,13 @@
     cardPlacement?: Placement;
     cardOffset?: number;
     oncardtoggle?: (expanded: boolean) => void;
+    // The person's other keys this row stands for too. The card lists every
+    // device of the person, and these right after the row's own. Only a key
+    // that shows as a profile has any.
+    otherKeys?: Author[];
+    // Names the device after the profile's name, for a row whose subject is
+    // the key itself and not the person.
+    perDevice?: boolean;
   }
 
   const {
@@ -45,6 +59,8 @@
     cardPlacement = "bottom-start",
     cardOffset = undefined,
     oncardtoggle,
+    otherKeys = [],
+    perDevice = false,
   }: Props = $props();
 
   let cardExpanded = $state(false);
@@ -61,6 +77,35 @@
   let fetchedConfig: Config | undefined = $state(undefined);
   const did = $derived(didFromPublicKey(publicKey));
   const effectiveAlias = $derived(alias ?? fetchedAlias);
+
+  // Every device of the person, for the card: its figures count them all.
+  // The row's own key comes first, then the others the row stands for, then
+  // the rest. Read only while the card is open.
+  const devices: Author[] = $derived.by(() => {
+    const row = [{ did, alias: effectiveAlias }, ...otherKeys];
+    const rest = keysOf(publicKey).filter(
+      key => !row.some(device => device.did === key),
+    );
+
+    return [...row, ...rest.map(key => ({ did: key }))];
+  });
+  // The aliases of the devices that came without one, by DID.
+  const lookedUp: Record<string, string> = $state({});
+
+  $effect(() => {
+    if (!cardExpanded) return;
+
+    for (const device of devices) {
+      if (device.alias || device.did === did) continue;
+
+      void cachedAlias(publicKeyFromDid(device.did))
+        .then(result => {
+          if (result) lookedUp[device.did] = result;
+        })
+        // eslint-disable-next-line @typescript-eslint/no-empty-function
+        .catch(() => {});
+    }
+  });
 
   // The profile the key shows as. A person's devices then look alike, and
   // the card tells which one this is.
@@ -200,12 +245,23 @@
   .profile-id .node-id-card-did-row {
     margin-left: 0;
   }
+  /* A device of the person that this row does not stand for. */
+  .device.other {
+    color: var(--color-text-tertiary);
+  }
+  .device.other :global(svg),
+  .device.other :global(img) {
+    opacity: 0.5;
+  }
   .device {
     display: flex;
     align-items: center;
     gap: 0.375rem;
     min-width: 0;
     color: var(--color-text-secondary);
+  }
+  .per-device {
+    color: var(--color-text-tertiary);
   }
   .device .node-id-card-did-row {
     margin-left: auto;
@@ -340,7 +396,10 @@
 </style>
 
 {#snippet roles()}
-  {#if activity?.isAuthor || activity?.isDelegate}
+  <!-- Being a delegate is a key's, so a card of several devices marks each
+       device's row in place of one chip. -->
+  {@const delegate = activity?.isDelegate && devices.length === 1}
+  {#if activity?.isAuthor || delegate}
     <div class="node-id-card-chips">
       {#if activity?.isAuthor}
         <div class="node-id-card-author-chip txt-body-s-medium">
@@ -348,7 +407,7 @@
           <span>Patch author</span>
         </div>
       {/if}
-      {#if activity?.isDelegate}
+      {#if delegate}
         <div class="node-id-card-author-chip txt-body-s-medium">
           <Icon name="badge" />
           <span>Delegate</span>
@@ -378,6 +437,19 @@
 
 {#snippet keyRow()}
   {@render idRow(did, truncateId(publicKey), "Copy DID")}
+{/snippet}
+
+{#snippet deviceRow(key: string, name: string | undefined, other: boolean)}
+  <div class="device txt-body-m-regular" class:other>
+    <UserAvatar nodeId={key} styleWidth="1rem" />
+    {#if name}
+      <span class="txt-overflow">{name}</span>
+    {/if}
+    {#if devices.length > 1 && activitySource?.isDelegate(key)}
+      <DelegateBadge />
+    {/if}
+    {@render idRow(didFromPublicKey(key), truncateId(key), "Copy DID")}
+  </div>
 {/snippet}
 
 {#snippet figures()}
@@ -498,7 +570,10 @@
       {#if !avatarOnly}
         {#if profile}
           <span class="txt-overflow alias">
-            {profile.profile.displayName}
+            {profile.profile.displayName}{#if perDevice}<span
+                class="per-device">
+                {` · ${effectiveAlias ?? truncateId(publicKey)}`}
+              </span>{/if}
           </span>
         {:else if effectiveAlias}
           <span class="txt-overflow alias">
@@ -537,13 +612,13 @@
                 "Copy Profile ID",
               )}
             </div>
-            <div class="device txt-body-m-regular">
-              <UserAvatar nodeId={publicKey} styleWidth="1rem" />
-              {#if effectiveAlias}
-                <span class="txt-overflow">{effectiveAlias}</span>
-              {/if}
-              {@render keyRow()}
-            </div>
+            {#each devices as device, index (device.did)}
+              {@render deviceRow(
+                publicKeyFromDid(device.did),
+                device.alias ?? lookedUp[device.did],
+                index > otherKeys.length,
+              )}
+            {/each}
             {@render roles()}
             {@render figures()}
             {@render actions()}

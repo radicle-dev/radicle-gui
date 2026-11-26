@@ -34,6 +34,7 @@
     cachedListCommits,
     invoke,
   } from "@app/lib/invoke";
+  import { personOf } from "@app/lib/keyProfiles.svelte";
   import { motion } from "@app/lib/motion";
   import type { PatchActivityData } from "@app/lib/patchTimeline";
   import { patchTimeline } from "@app/lib/patchTimeline";
@@ -599,6 +600,7 @@
       threadsByReview,
       discussionThreadsByReview,
       expandedRevisionRuns,
+      personOf,
     }),
   );
   // Gather discussion comments from every revision, not just the selected one,

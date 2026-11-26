@@ -210,3 +210,48 @@ describe("summaryTitle", () => {
     );
   });
 });
+
+describe("reviewSummary for a person with two devices", () => {
+  const laptop = review("laptop", 2, "accept");
+  const phone = review("phone", 1, "accept");
+  const personOf = cobs.onePerson(laptop.author, phone.author);
+
+  test("counts the person as one reviewer and keeps both reviews", () => {
+    const state = reviewSummary([laptop, phone, review("bob", 2)], 2, personOf);
+
+    expect(state.reviews).toHaveLength(3);
+    expect(state.authors.map(a => a.alias)).toEqual(["laptop", "bob"]);
+  });
+
+  test("keeps the person's reviews together, newest revision first", () => {
+    const state = reviewSummary([phone, review("bob", 2), laptop], 2, personOf);
+
+    expect(state.reviews.map(r => r.author.alias)).toEqual([
+      "laptop",
+      "phone",
+      "bob",
+    ]);
+  });
+
+  test("shows the person as the delegate key that reviewed, not as a newer key that is none", () => {
+    const state = reviewSummary(
+      [laptop, { ...phone, delegate: true }],
+      2,
+      personOf,
+    );
+
+    expect(state.authors).toEqual([{ ...phone.author, delegate: true }]);
+    expect(state.delegateCount).toBe(1);
+  });
+
+  test("does not call the person a delegate when no delegate key of theirs reviewed", () => {
+    const state = reviewSummary([laptop, phone], 2, personOf);
+
+    expect(state.authors).toEqual([{ ...laptop.author, delegate: false }]);
+    expect(state.delegateCount).toBe(0);
+  });
+
+  test("counts two reviewers when nothing says whose the devices are", () => {
+    expect(reviewSummary([laptop, phone], 2).authors).toHaveLength(2);
+  });
+});

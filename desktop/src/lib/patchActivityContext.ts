@@ -14,6 +14,9 @@ export interface PatchActivitySource {
   /// Pure lookup: derives the counts from data already in hand. Safe to call
   /// from a `$derived`.
   resolve: (publicKey: string) => PatchUserActivity | undefined;
+  /// Whether this one key is a delegate of the repository, whatever the
+  /// person's other keys are. A lookup in data already in hand.
+  isDelegate: (publicKey: string) => boolean;
   /// Loads the repo-wide figures the lookup needs for `patchesAuthored` and
   /// `issuesAuthored`. Separate from `resolve` because it fetches, and a
   /// `$derived` is no place to start one; call it from an effect when a card

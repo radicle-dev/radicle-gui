@@ -8,6 +8,8 @@ import type { Commit } from "@bindings/repo/Commit";
 
 import type { ActivityItem, FlattenedAction } from "@app/lib/cobActivity";
 import { flattenActivity } from "@app/lib/cobActivity";
+import type { PersonOf } from "@app/lib/people";
+import { eachKeyAlone } from "@app/lib/people";
 
 export type FlattenedPatchOperation = FlattenedAction<Action>;
 
@@ -80,6 +82,9 @@ export interface PatchTimelineInput {
   discussionThreadsByReview: Map<string, Thread<CodeLocation>[]>;
   /// Which folded runs of older revisions the reader expanded, by group key.
   expandedRevisionRuns: Record<string, boolean>;
+  /// Whose a key is, so that revisions a person pushed from several devices
+  /// fold as one author's. Left out, every key is a person of its own.
+  personOf?: PersonOf;
 }
 
 /// The patch's activity timeline, built from its operation log.
@@ -90,6 +95,7 @@ export function patchTimeline({
   threadsByReview,
   discussionThreadsByReview,
   expandedRevisionRuns,
+  personOf = eachKeyAlone,
 }: PatchTimelineInput): ActivityItem<PatchActivityData>[] {
   const latestRevisionId = revisions.at(-1)?.id;
   const firstRevisionId = revisions[0]?.id;
@@ -259,7 +265,7 @@ export function patchTimeline({
   const isFoldable = (item: ActivityItem<PatchActivityData>) =>
     isOlderRevisionItem(item) || isFoldableReview(item);
   const itemOpAuthorDid = (item: ActivityItem<PatchActivityData>) =>
-    item.data.kind === "op" ? item.data.op.author.did : undefined;
+    item.data.kind === "op" ? personOf(item.data.op.author.did) : undefined;
 
   // Fold each maximal run of *consecutive* older revisions by the *same
   // author* (and the reviews nested under them) into one "<author> created N
@@ -302,7 +308,7 @@ export function patchTimeline({
           item.data.kind === "op" ? item.data.op.author : undefined,
         )
         .filter((a): a is Author => a !== undefined);
-      const uniqueDids = new Set(runAuthors.map(a => a.did));
+      const uniqueDids = new Set(runAuthors.map(a => personOf(a.did)));
       const commonAuthor = uniqueDids.size === 1 ? runAuthors[0] : undefined;
       folded.push({
         key: groupKey,
