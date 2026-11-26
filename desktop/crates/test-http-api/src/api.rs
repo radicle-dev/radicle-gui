@@ -240,6 +240,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/repo_by_id", post(repo_handler))
         .route("/list_repo_refs", post(list_repo_refs_handler))
         .route("/list_canonical_tags", post(list_canonical_tags_handler))
+        .route("/branch_state", post(branch_state_handler))
         .route("/identity_by_repo", post(identity_handler))
         .route("/actor", post(actor_handler))
         .route("/decode_enrollment", post(decode_enrollment_handler))
@@ -712,6 +713,21 @@ async fn list_canonical_tags_handler(
     let tags = ctx.list_canonical_tags(rid)?;
 
     Ok::<_, Error>(Json(tags))
+}
+
+#[derive(Serialize, Deserialize)]
+struct BranchBody {
+    pub rid: identity::RepoId,
+    pub branch: String,
+}
+
+async fn branch_state_handler(
+    Ctx(ctx): Ctx,
+    Json(BranchBody { rid, branch }): Json<BranchBody>,
+) -> impl IntoResponse {
+    let state = ctx.branch_state(rid, branch)?;
+
+    Ok::<_, Error>(Json(state))
 }
 
 async fn git_info_handler() -> impl IntoResponse {

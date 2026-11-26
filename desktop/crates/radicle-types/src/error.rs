@@ -157,6 +157,9 @@ pub enum Error {
     /// Reading or writing an actor repository.
     #[error(transparent)]
     Actor(#[from] crate::actor::Error),
+    /// Reading the state of a canonical branch.
+    #[error(transparent)]
+    Branch(#[from] crate::branch::Error),
     /// Reading a payload of an identity document.
     #[error(transparent)]
     Payload(#[from] radicle::identity::doc::PayloadError),
@@ -283,6 +286,7 @@ impl Error {
             }
             Error::FileTooLarge(_) => "PayloadError.TooLarge",
             Error::Actor(error) => error.code(),
+            Error::Branch(error) => error.code(),
             Error::ReviewExists => "PatchError.ReviewExists",
             Error::CommitNotFound(_) => "RepoError.CommitNotFound",
             Error::InvalidLocation(_) => "ArtifactError.InvalidLocation",

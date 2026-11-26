@@ -14,6 +14,7 @@ use radicle::storage::{ReadRepository, ReadStorage, RepositoryInfo, WriteStorage
 use radicle::{git, identity, node};
 
 use crate::actor;
+use crate::branch;
 use crate::cobs;
 use crate::diff;
 use crate::diff::Diff;
@@ -666,6 +667,25 @@ pub trait Repo: Profile {
         let repo = self.profile().storage.repository(rid)?;
 
         Ok(canonical_refs(&repo)?.tags)
+    }
+
+    /// The state of the canonical branch `branch`, a name under `refs/heads`,
+    /// among the delegates that its rule allows. `None` if `branch` is not a
+    /// canonical branch of the repository.
+    fn branch_state(
+        &self,
+        rid: identity::RepoId,
+        branch: String,
+    ) -> Result<Option<branch::BranchState>, Error> {
+        let profile = self.profile();
+        let repo = profile.storage.repository(rid)?;
+        let Ok(name) = git::fmt::RefString::try_from(branch) else {
+            return Ok(None);
+        };
+        let branch = git::refs::branch(&name);
+        let doc = repo.identity_doc()?;
+
+        Ok(branch::state(&repo, &doc, &branch, &profile.aliases())?)
     }
 
     fn repo_by_id(&self, rid: identity::RepoId) -> Result<repo::RepoInfo, Error> {

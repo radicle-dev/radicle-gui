@@ -17,6 +17,7 @@ pub mod actor;
 pub mod artifact;
 pub mod auth;
 pub mod binaries;
+pub mod branch;
 pub mod cobs;
 pub mod config;
 pub mod diff;

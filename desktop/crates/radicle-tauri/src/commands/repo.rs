@@ -48,6 +48,15 @@ pub async fn list_canonical_tags(
 }
 
 #[tauri::command]
+pub async fn branch_state(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+    branch: String,
+) -> Result<Option<types::branch::BranchState>, Error> {
+    blocking(ctx, move |ctx| ctx.branch_state(rid, branch)).await
+}
+
+#[tauri::command]
 pub async fn repo_by_id(
     ctx: tauri::State<'_, AppState>,
     rid: RepoId,

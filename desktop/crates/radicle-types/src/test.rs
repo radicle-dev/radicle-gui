@@ -57,3 +57,6 @@ pub fn profile(home: &Path, seed: [u8; 32]) -> radicle::Profile {
         config,
     }
 }
+
+#[cfg(test)]
+pub(crate) mod branches;

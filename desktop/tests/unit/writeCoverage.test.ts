@@ -20,6 +20,7 @@ const outsideCache = [
   "artifact_node_running",
   "artifact_node_status",
   "board_links",
+  "branch_state",
   "check_radicle_cli",
   "closed_actor_revisions",
   "comment_threads_by_issue_id",
