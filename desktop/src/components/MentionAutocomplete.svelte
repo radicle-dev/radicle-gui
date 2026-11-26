@@ -51,6 +51,7 @@
   } from "@app/lib/mentions";
   import type { MentionTrigger } from "@app/lib/mentionTrigger";
   import { findMentionTrigger } from "@app/lib/mentionTrigger";
+  import { searchPeople } from "@app/lib/personSearch";
   import { portal } from "@app/lib/portal";
   import { projectsOf } from "@app/lib/projects";
   import { queryClient } from "@app/lib/query";
@@ -79,6 +80,9 @@
     alias?: string;
     badge?: "delegate" | "following" | "you";
     haystack: string;
+    // The name a key shows under besides its alias, matched on its own so
+    // that a long alias does not weaken the match.
+    personName?: string;
   }
 
   interface Props {
@@ -523,7 +527,7 @@
 
   async function collectPeople(query: string): Promise<Suggestion[]> {
     const [aliases, repo] = await Promise.all([
-      cachedSearchAliases(query),
+      searchPeople(query),
       cachedRepoById(rid).catch(() => undefined),
     ]);
     const delegates = repo?.delegates ?? [];
@@ -554,8 +558,9 @@
           alias: author.alias,
           badge: badgeFor(nid, delegates, aliases),
           mono: author.alias === undefined,
-          named: author.alias !== undefined,
+          named: author.alias !== undefined || profileName(nid) !== undefined,
           haystack: `${author.alias ?? ""} ${nid}`,
+          personName: profileName(nid),
         },
       ];
     });
@@ -681,7 +686,10 @@
     const order = new Map(collected.map((row, index) => [row.key, index]));
 
     const ranked = fuzzysort
-      .go(query, collected, { key: "haystack", threshold: 0.4 })
+      .go(query, collected, {
+        keys: ["haystack", "personName"],
+        threshold: 0.4,
+      })
       .map(result => ({ row: result.obj, score: result.score }))
       .sort(
         (a, b) =>

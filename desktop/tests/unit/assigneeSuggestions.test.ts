@@ -127,3 +127,46 @@ describe("matchesAssignee", () => {
     expect(matchesAssignee("key", author)).toBe(false);
   });
 });
+
+describe("by the name a key shows under", () => {
+  const names: Record<string, string> = {
+    [delegate]: "Grace Hopper",
+    [plain]: "Eve Adams",
+  };
+  const nameOf = (did: string) => names[did];
+
+  test("a delegate is found by name", () => {
+    expect(rank({ query: "hopper", aliases: [], nameOf })).toEqual([
+      { did: delegate, alias: "dave", badge: "delegate" },
+    ]);
+    expect(rank({ query: "hopper", aliases: [] })).toEqual([]);
+  });
+
+  test("a key with a name and no alias comes before a bare DID", () => {
+    const bare = "did:key:z6MkBare";
+    const order = rank({
+      aliases: [alias(bare, undefined), alias(plain, undefined)],
+      delegates: [],
+      nameOf,
+    }).map(({ did }) => did);
+
+    expect(order).toEqual([plain, bare]);
+  });
+
+  test("matchesAssignee matches the name anywhere, ignoring case", () => {
+    const author = { did: "did:key:z6MkAlice", alias: "alice" };
+
+    expect(matchesAssignee("hop", author, "Grace Hopper")).toBe(true);
+    expect(matchesAssignee("GRACE", author, "Grace Hopper")).toBe(true);
+    expect(matchesAssignee("hop", author)).toBe(false);
+    expect(matchesAssignee("bob", author, "Grace Hopper")).toBe(false);
+  });
+
+  test("matchesAssignee matches the name word by word", () => {
+    const author = { did: "did:key:z6MkAlice", alias: "alice" };
+
+    expect(matchesAssignee("grace hop", author, "Grace  Hopper")).toBe(true);
+    expect(matchesAssignee("mary jane", author, "Mary-Jane Watson")).toBe(true);
+    expect(matchesAssignee("grace bob", author, "Grace Hopper")).toBe(false);
+  });
+});

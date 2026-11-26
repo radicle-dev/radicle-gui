@@ -1,5 +1,5 @@
 use radicle::node::NodeId;
-use radicle_types::cobs::AliasSuggestion;
+use radicle_types::cobs::{AliasSuggestion, NamedKey};
 use radicle_types::config::Config;
 use radicle_types::error::Error;
 use radicle_types::traits::Profile;
@@ -23,4 +23,13 @@ pub async fn search_aliases(
     query: Option<String>,
 ) -> Result<Vec<AliasSuggestion>, Error> {
     blocking(ctx, move |ctx| Ok(ctx.search_aliases(query))).await
+}
+
+#[tauri::command]
+pub async fn search_people(
+    ctx: tauri::State<'_, AppState>,
+    query: Option<String>,
+    named: Vec<NamedKey>,
+) -> Result<Vec<AliasSuggestion>, Error> {
+    blocking(ctx, move |ctx| Ok(ctx.search_people(query, named))).await
 }

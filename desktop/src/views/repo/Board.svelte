@@ -486,7 +486,9 @@
     return Object.fromEntries(
       Object.entries(groups).map(([id, list]) => [
         id,
-        list.filter(item => matchesFilters(item, settings.filters, filter)),
+        list.filter(item =>
+          matchesFilters(item, settings.filters, filter, profileName),
+        ),
       ]),
     );
   });

@@ -10,9 +10,12 @@ interface Searchable {
   author: Author;
 }
 
+// `nameOf` gives the name a key shows under besides its alias, so that the
+// name a row shows finds it too.
 export function searchCobs<T extends Searchable>(
   query: string,
   cobs: T[],
+  nameOf: (did: string) => string | undefined = () => undefined,
 ): T[] {
   const index = cobs.map(cob => ({
     cob,
@@ -21,10 +24,20 @@ export function searchCobs<T extends Searchable>(
     labels: cob.labels.join(" "),
     assignees: cob.assignees.map(a => a.alias ?? "").join(" "),
     author: cob.author.alias ?? "",
+    assigneeNames: cob.assignees.map(a => nameOf(a.did) ?? "").join(" "),
+    authorName: nameOf(cob.author.did) ?? "",
   }));
   return fuzzysort
     .go(query, index, {
-      keys: ["title", "labels", "assignees", "author", "id"],
+      keys: [
+        "title",
+        "labels",
+        "assignees",
+        "author",
+        "assigneeNames",
+        "authorName",
+        "id",
+      ],
       threshold: 0.5,
       all: true,
     })

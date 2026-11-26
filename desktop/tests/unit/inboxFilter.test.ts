@@ -104,3 +104,27 @@ describe("filterNotifications", () => {
 test("rowIdsOf lists the rows of every group", () => {
   expect(rowIdsOf([crash, renamed])).toEqual(["1", "2", "3"]);
 });
+
+describe("filterNotifications by the name a key shows under", () => {
+  const names: Record<string, string> = {
+    [author("carol").did]: "Grace Hopper",
+  };
+  const nameOf = (did: string) => names[did];
+  const found = (query: string, by?: typeof nameOf) =>
+    filterNotifications(repos, query, [], by).flatMap(r =>
+      r.groups.map(g => g[0].id),
+    );
+
+  test("matches the name of an author from any item", () => {
+    expect(found("hopper", nameOf)).toEqual(["bbb222"]);
+  });
+
+  test("finds nothing by a name when no names are given", () => {
+    expect(found("hopper")).toEqual([]);
+  });
+
+  test("leaves the match by alias as it was", () => {
+    expect(found("bob", nameOf)).toEqual(["bbb222"]);
+    expect(found("alice", nameOf)).toEqual(found("alice"));
+  });
+});

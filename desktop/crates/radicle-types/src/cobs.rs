@@ -55,6 +55,17 @@ pub struct AliasSuggestion {
     pub is_self: bool,
 }
 
+/// A key and the name it shows under besides its alias.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "cob/")]
+pub struct NamedKey {
+    #[ts(as = "String")]
+    pub did: identity::Did,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, TS, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

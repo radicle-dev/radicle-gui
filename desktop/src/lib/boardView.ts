@@ -15,6 +15,7 @@ import {
   PRIORITY_RANK,
   priorityOf,
 } from "@app/lib/board";
+import { matchesName } from "@app/lib/nameMatch";
 import { publicKeyFromDid, truncateId } from "@app/lib/utils";
 
 // How a viewer arranges and filters a board. Kept per board in this browser
@@ -161,10 +162,13 @@ export function activeFilterCount(filters: BoardFilters): number {
   );
 }
 
+// `nameOf` gives the name a key shows under besides its alias, so that the
+// search finds an assignee by the name a card shows.
 export function matchesFilters(
   item: BoardItem,
   filters: BoardFilters,
   search: string,
+  nameOf: (did: string) => string | undefined = () => undefined,
 ): boolean {
   const assignees = itemAssignees(item);
   const { types, assignees: people, priorities, labels } = filters;
@@ -201,7 +205,14 @@ export function matchesFilters(
     itemTitle(item).toLowerCase().includes(query) ||
     item.card.oid.startsWith(query) ||
     itemLabels(item).some(l => l.toLowerCase().includes(query)) ||
-    assignees.some(a => a.alias?.toLowerCase().includes(query))
+    assignees.some(a => {
+      const name = nameOf(a.did);
+
+      return (
+        a.alias?.toLowerCase().includes(query) ||
+        (name !== undefined && matchesName(query, name))
+      );
+    })
   );
 }
 

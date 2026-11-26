@@ -15,13 +15,20 @@ type SearchableGroup = {
   state: string;
   type: string;
   aliases: string;
+  names: string;
   dids: string;
   id: string;
 };
 
-function toSearchable(group: NotificationItem[]): SearchableGroup {
+type NameOf = (did: string) => string | undefined;
+
+function toSearchable(
+  group: NotificationItem[],
+  nameOf: NameOf,
+): SearchableGroup {
   const last = group.at(-1);
   const aliases: string[] = [];
+  const names: string[] = [];
   const dids: string[] = [];
   for (const item of group) {
     for (const action of item.actions) {
@@ -30,6 +37,8 @@ function toSearchable(group: NotificationItem[]): SearchableGroup {
       }
       if (!dids.includes(action.author.did)) {
         dids.push(action.author.did);
+        const name = nameOf(action.author.did);
+        if (name !== undefined) names.push(name);
       }
     }
   }
@@ -39,6 +48,7 @@ function toSearchable(group: NotificationItem[]): SearchableGroup {
     state: last?.status.status ?? "",
     type: group[0]?.type ?? "",
     aliases: aliases.join(" "),
+    names: names.join(" "),
     dids: dids.join(" "),
     id: group[0]?.id ?? "",
   };
@@ -52,10 +62,13 @@ export function rowIdsOf(groups: NotificationItem[][]): string[] {
   return groups.flatMap(g => g.map(item => item.rowId));
 }
 
+// `nameOf` gives the name a key shows under besides its alias, so that the
+// name a row shows finds it too.
 export function filterNotifications(
   repos: NotificationsByRepo[],
   query: string,
   excludedGroupIds: string[] = [],
+  nameOf: NameOf = () => undefined,
 ): FilteredRepo[] {
   if (query.trim() === "") {
     return repos.map(repo => ({
@@ -66,10 +79,12 @@ export function filterNotifications(
   }
   const result: FilteredRepo[] = [];
   for (const repo of repos) {
-    const searchable = repo.notifications.map(toSearchable);
+    const searchable = repo.notifications.map(group =>
+      toSearchable(group, nameOf),
+    );
     const matched = fuzzysort
       .go(query, searchable, {
-        keys: ["title", "state", "type", "aliases", "dids", "id"],
+        keys: ["title", "state", "type", "aliases", "names", "dids", "id"],
         threshold: 0.5,
         all: false,
       })
