@@ -22,6 +22,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_util::io::StreamReader;
 use tower_http::decompression::RequestDecompressionLayer;
 
+use crate::children::Truncated;
 use crate::error::GitError as Error;
 
 pub fn router(profile: Arc<Profile>, aliases: Arc<HashMap<String, RepoId>>) -> Router {
@@ -192,7 +193,7 @@ async fn git_http_backend(
         .and_then(|values| values.first()?.split_whitespace().next()?.parse().ok())
         .unwrap_or(StatusCode::OK);
 
-    let body = crate::children::body(child, stdout);
+    let body = crate::children::body(child, stdout, Truncated::OnSignal);
 
     Ok((status, headers, body))
 }

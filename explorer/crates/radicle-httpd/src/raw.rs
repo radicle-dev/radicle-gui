@@ -21,6 +21,7 @@ use tokio::io::BufReader;
 
 use crate::api::query::RawQuery;
 use crate::axum_extra::Path;
+use crate::children::Truncated;
 use crate::error::RawError as Error;
 
 const MAX_BLOB_SIZE: usize = 10_485_760;
@@ -309,7 +310,8 @@ async fn archive_by_committish(
 
     let stdout = child.stdout.take().expect("stdout was captured");
     let mut response = response;
-    *response.body_mut() = crate::children::body(child, BufReader::new(stdout));
+    *response.body_mut() =
+        crate::children::body(child, BufReader::new(stdout), Truncated::OnFailure);
 
     Ok(response)
 }
