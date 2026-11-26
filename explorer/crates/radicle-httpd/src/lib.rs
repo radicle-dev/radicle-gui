@@ -38,6 +38,7 @@ use crate::tracing_extra::{log_response, tracing_middleware, RequestId, TracingI
 mod api;
 mod axum_extra;
 mod cache;
+mod children;
 mod git;
 pub mod logger;
 mod raw;

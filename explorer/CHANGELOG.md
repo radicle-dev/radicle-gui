@@ -11,6 +11,12 @@
   and lets in-flight requests finish. A second signal exits at once. The
   supervisor's stop timeout, e.g., systemd's `TimeoutStopSec`, bounds the drain.
   New connections are refused during the drain, so a restart can take that long
+- **Git processes in their own process group**: A Ctrl-C or SIGTERM sent to
+  httpd's process group no longer kills streaming git processes before the drain
+  ends. A systemd unit needs `KillMode=mixed` or `KillMode=process`: under the
+  default `control-group`, systemd signals git directly. The example unit uses
+  `KillMode=mixed`. A git process is now killed when its response is dropped,
+  e.g., when the client disconnects
 
 ## radicle-httpd + radicle-search 0.31.0
 

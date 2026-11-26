@@ -19,8 +19,7 @@ use radicle::node::NodeId;
 use radicle::profile::Profile;
 use radicle::storage::{ReadRepository, ReadStorage};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
-use tokio_util::io::{ReaderStream, StreamReader};
+use tokio_util::io::StreamReader;
 use tower_http::decompression::RequestDecompressionLayer;
 
 use crate::error::GitError as Error;
@@ -110,7 +109,7 @@ async fn git_http_backend(
     tracing::debug!("method: {:?}", method.as_str());
     tracing::debug!("remote: {:?}", remote);
 
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::children::git();
 
     if let Some(nid) = nid {
         cmd.env("GIT_NAMESPACE", nid.to_string());
@@ -193,7 +192,7 @@ async fn git_http_backend(
         .and_then(|values| values.first()?.split_whitespace().next()?.parse().ok())
         .unwrap_or(StatusCode::OK);
 
-    let body = Body::from_stream(ReaderStream::new(stdout));
+    let body = crate::children::body(child, stdout);
 
     Ok((status, headers, body))
 }
