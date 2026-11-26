@@ -1,3 +1,6 @@
+import type { Page } from "@playwright/test";
+import type { RadiclePeer } from "@tests/support/peerManager.js";
+
 import { api } from "@tests/support/api.js";
 import { expect, test, waitForCommand } from "@tests/support/fixtures.js";
 
@@ -250,4 +253,228 @@ test("a device that does not control the profile is offered no edit", async ({
   await expect(
     page.getByRole("button", { name: "Save profile" }),
   ).toBeDisabled();
+});
+
+// A profile on the peer that the page is told a save would refuse, changed
+// by `overrides`. No save writes such a profile, so the backend's answer is
+// given one on its way to the page, as another client would have left it,
+// until a save from the page has gone through.
+async function refusedProfile(
+  page: Page,
+  peer: RadiclePeer,
+  overrides: (actor: { profile: object }) => object,
+) {
+  await api(page, peer, "create_actor", {
+    profile: { version: 1, displayName: "Alice Liddell" },
+    opts: { announce: false },
+  });
+  await page.addInitScript(() =>
+    localStorage.setItem("labs.actorRepos", "true"),
+  );
+  let saved = false;
+  page.on("response", response => {
+    if (/\/update_actor_profile$/.test(response.url()) && response.ok()) {
+      saved = true;
+    }
+  });
+  await page.route(/\/actor$/, async route => {
+    if (saved) return route.continue();
+
+    const response = await route.fetch();
+    const actor = await response.json();
+    await route.fulfill({ response, json: { ...actor, ...overrides(actor) } });
+  });
+  // Such a profile shows in place of no key.
+  await page.route(/\/key_profiles$/, route =>
+    saved
+      ? route.continue()
+      : route.fulfill({ json: { profiles: {}, keys: {} } }),
+  );
+
+  await page.goto("/profile");
+}
+
+test("a profile a save would refuse says why and that nobody sees it, until it is saved", async ({
+  page,
+  peer,
+}) => {
+  const long = "A".repeat(257);
+  await refusedProfile(page, peer, actor => ({
+    profile: { ...actor.profile, displayName: long },
+    profileRefused: {
+      field: "displayName",
+      message: "display name cannot exceed 255 characters",
+    },
+  }));
+  const identity = page.getByRole("button", { name: /^Your identity/ });
+  const save = page.getByRole("button", { name: "Save profile" });
+
+  await expect(
+    page.getByText(/display name cannot exceed 255 characters\./),
+  ).toBeVisible();
+  await expect(page.getByText("Too long by 2 characters.")).toBeVisible();
+  // Everyone else sees the alias, so this device shows it too.
+  await expect(identity).toContainText("alice");
+
+  // An edit elsewhere does not make the marked field saveable.
+  const field = (label: string) =>
+    page.locator(".field", { hasText: label }).getByRole("textbox");
+  await field("Full name").fill("Alice Pleasance Liddell");
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await field("Display name").fill("Alice L.");
+  await waitForCommand(page, "update_actor_profile", () => save.click());
+
+  // Only the saved profile can bring the name back.
+  await expect(page.getByText("Profile not shown to others")).toBeHidden();
+  await expect(identity).toContainText("Alice L.");
+});
+
+test("a field refused for what the form does not show is saved only once it is changed", async ({
+  page,
+  peer,
+}) => {
+  // The form holds the profile cleaned, so the avatar looks fine in it.
+  await refusedProfile(page, peer, () => ({
+    profileRefused: {
+      field: "avatar",
+      message: "avatar cannot hold characters that do not show",
+    },
+  }));
+  const save = page.getByRole("button", { name: "Save profile" });
+
+  await expect(
+    page.getByText(
+      "Avatar cannot hold characters that do not show. Change this to save the profile.",
+    ),
+  ).toBeVisible();
+
+  await page
+    .locator(".field", { hasText: "Full name" })
+    .getByRole("textbox")
+    .fill("Alice Pleasance Liddell");
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await expect(save).toBeDisabled();
+});
+
+test("a refused link is saved once its own address is changed", async ({
+  page,
+  peer,
+}) => {
+  await refusedProfile(page, peer, actor => ({
+    profile: {
+      ...actor.profile,
+      links: [
+        { url: "https://first.example" },
+        { url: "https://second.example", label: "Second" },
+      ],
+    },
+    profileRefused: {
+      field: "links",
+      link: { place: 0, part: "url" },
+      message: "a link cannot hold characters that do not show",
+    },
+  }));
+  const save = page.getByRole("button", { name: "Save profile" });
+  const reason = page.getByText(
+    "A link cannot hold characters that do not show. Change this to save the profile.",
+  );
+  const addresses = page.getByPlaceholder("https://example.com");
+
+  // Said once, at the link it is about.
+  await expect(reason).toHaveCount(1);
+
+  // Another link's edit leaves the refused address as it was, and so does
+  // an edit to the label beside it.
+  await page.getByPlaceholder("Label").nth(1).fill("Other");
+  await page.getByPlaceholder("Label").nth(0).fill("First");
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await expect(reason).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await addresses.nth(0).fill("https://first.example/retyped");
+  await expect(reason).toBeHidden();
+  await expect(save).toBeEnabled();
+});
+
+test("a link refused for its label is saved once the label is changed", async ({
+  page,
+  peer,
+}) => {
+  // The form holds the label cleaned, so it may fit there.
+  await refusedProfile(page, peer, actor => ({
+    profile: {
+      ...actor.profile,
+      links: [
+        { url: "https://first.example", label: "First" },
+        { url: "https://second.example", label: "Second" },
+      ],
+    },
+    profileRefused: {
+      field: "links",
+      link: { place: 1, part: "label" },
+      message: "a link label cannot exceed 64 characters",
+    },
+  }));
+  const save = page.getByRole("button", { name: "Save profile" });
+  const reason = page.getByText(
+    "A link label cannot exceed 64 characters. Change this to save the profile.",
+  );
+
+  await expect(reason).toHaveCount(1);
+  await expect(save).toBeDisabled();
+
+  await page.getByPlaceholder("Label").nth(1).fill("Shorter");
+  await expect(reason).toBeHidden();
+  await expect(save).toBeEnabled();
+});
+
+test("links refused as a whole are saved once they are changed", async ({
+  page,
+  peer,
+}) => {
+  await refusedProfile(page, peer, () => ({
+    profileRefused: {
+      field: "links",
+      message: "at most 16 links are allowed",
+    },
+  }));
+  const save = page.getByRole("button", { name: "Save profile" });
+  const reason = page.getByText(
+    "At most 16 links are allowed. Change this to save the profile.",
+  );
+
+  await expect(reason).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await page.getByRole("button", { name: "Add link" }).click();
+  await page
+    .getByPlaceholder("https://example.com")
+    .fill("https://alice.example");
+
+  await expect(reason).toBeHidden();
+  await expect(save).toBeEnabled();
+});
+
+test("a newer profile this version would refuse marks no field", async ({
+  page,
+  peer,
+}) => {
+  await refusedProfile(page, peer, actor => ({
+    profile: { ...actor.profile, displayName: "A".repeat(257) },
+    profileNewer: true,
+    profileRefused: {
+      field: "displayName",
+      message: "display name cannot exceed 255 characters",
+    },
+  }));
+
+  await expect(
+    page.getByText(
+      /This version would also refuse it, so the rest of the app shows/,
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("Profile not shown to others")).toBeHidden();
+  await expect(page.getByText("Too long by 2 characters.")).toBeHidden();
 });

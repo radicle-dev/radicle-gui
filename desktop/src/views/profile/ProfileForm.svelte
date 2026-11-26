@@ -26,6 +26,7 @@
     type Form,
     laidOver,
     type MergeField,
+    stillRefused,
     TEXT_FIELDS,
     type TextField,
   } from "./form";
@@ -228,7 +229,9 @@
   // Takes from another version each field only its device changed since
   // the versions split, where the form still holds the profile's value.
   function takeTheirs(fork: ActorFork) {
-    if (!actor) return;
+    // A version with no profile to show has nothing to take: compared, it
+    // would read as one that emptied every field.
+    if (!actor || !fork.profile) return;
 
     const current = profileFrom(form);
     for (const { field, changedOn } of compareVersions(
@@ -338,7 +341,35 @@
         !value.startsWith("/") &&
         !value.split("/").includes("..");
 
-  // What the backend would refuse, by field; a link's errors by its index.
+  // The field a save refuses the profile for, with the reason, until the
+  // form no longer holds there what it opened with.
+  const refused = $derived.by(() => {
+    const refusal = actor?.profileRefused;
+    if (!actor || !refusal) return undefined;
+
+    const { field } = refusal;
+    const repicked =
+      (field === "avatar" || field === "banner") && picked[field] !== undefined;
+    const still = stillRefused(
+      refusal,
+      profileFrom(formFrom(actor.profile)),
+      profileFrom(form),
+      form.links,
+      repicked,
+    );
+    const reason =
+      refusal.message.charAt(0).toUpperCase() + refusal.message.slice(1);
+
+    return (
+      still && {
+        ...still,
+        message: `${reason}. Change this to save the profile.`,
+      }
+    );
+  });
+
+  // What the backend would refuse, by field; a link's errors by its index,
+  // and `allLinks` for one that is about the links as a whole.
   const errors = $derived.by(() => {
     const text: Partial<Record<TextField, string>> = {};
 
@@ -358,28 +389,44 @@
       }
     }
 
-    const links = form.links.map(link => {
+    // The form's own reason for a field says more, so it comes first.
+    const links = form.links.map((link, index) => {
       const url = link.url.trim();
       if (!url) return undefined;
       return (
         tooLong(url, LIMITS.string) ??
         (hasScheme(url, LINK_SCHEMES)
           ? tooLong(link.label ?? "", LIMITS.label)
-          : "A web URL, a mailto: address or a rad: URI.")
+          : "A web URL, a mailto: address or a rad: URI.") ??
+        (refused?.rows?.[index] ? refused.message : undefined)
       );
     });
 
-    const any = Object.values(text).some(Boolean) || links.some(error => error);
-    return { text, links, any };
+    const allLinks =
+      refused?.field === "links" && !refused.rows ? refused.message : undefined;
+    if (refused && refused.field !== "links") {
+      text[refused.field] ??= refused.message;
+    }
+
+    const any =
+      Object.values(text).some(Boolean) ||
+      links.some(error => error) ||
+      allLinks !== undefined;
+    return { text, links, allLinks, any };
   });
 
+  // A profile a save would refuse shows which fields are why as it opens,
+  // where it can be edited.
+  const showErrors = $derived(
+    submitted || (actor?.profileRefused !== undefined && !readOnly),
+  );
   const errorOf = (field: TextField) =>
-    submitted ? errors.text[field] : undefined;
+    showErrors ? errors.text[field] : undefined;
 
   const bioLeft = $derived(LIMITS.string - length(form.bio));
   const canAddLink = $derived(form.links.length < LIMITS.links);
   const canSubmit = $derived(
-    dirty && !readOnly && !submitting && !(submitted && errors.any),
+    dirty && !readOnly && !submitting && !(showErrors && errors.any),
   );
 
   async function submit() {
@@ -728,6 +775,10 @@
           This profile was written by a newer version of Desktop. Editing it
           here would drop the fields this version does not know, so it is shown
           as is.
+          {#if actor.profileRefused}
+            This version would also refuse it, so the rest of the app shows your
+            alias in its place.
+          {/if}
         </span>
       </Notice>
     {:else if actor?.profileUnreadable}
@@ -736,6 +787,14 @@
           The profile file in the repository is not one this version of Desktop
           can read.
           {#if !cannotEdit}Saving replaces it.{/if}
+        </span>
+      </Notice>
+    {:else if actor?.profileRefused}
+      <Notice icon="warning" title="Profile not shown to others" tone="warning">
+        <span class="txt-body-m-regular">
+          A save would refuse this profile: {actor.profileRefused.message}. Your
+          alias is shown instead, to other people and in the rest of the app.
+          {#if !cannotEdit}Change that here and save.{/if}
         </span>
       </Notice>
     {/if}
@@ -840,7 +899,7 @@
 
       <div class="links">
         {#each form.links as link, index (link.id)}
-          {@const linkError = submitted ? errors.links[index] : undefined}
+          {@const linkError = showErrors ? errors.links[index] : undefined}
 
           <div class="link-row">
             <div class="link-url-field">
@@ -890,6 +949,8 @@
 
           {@render fieldError(linkError)}
         {/each}
+
+        {@render fieldError(showErrors ? errors.allLinks : undefined)}
 
         <div>
           <Button

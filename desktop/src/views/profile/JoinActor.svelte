@@ -433,11 +433,22 @@
 
     <div class="card">
       <div class="card-head">
-        <ActorAvatar {actor} styleWidth="2.5rem" />
+        <!-- A profile a save would refuse is left out, picture and all: it
+          is not yet this user's to fix, and may be anyone's. -->
+        <ActorAvatar
+          actor={actor.profileRefused
+            ? { ...actor, profile: undefined }
+            : actor}
+          styleWidth="2.5rem" />
         <div class="card-name">
           {#if actor.profileUnreadable}
             <span class="text txt-body-m-regular">
               Its profile file is not one this version of Desktop can read.
+            </span>
+          {:else if actor.profileRefused}
+            <span class="text txt-body-m-regular">
+              Its profile breaks the limits a profile has to keep, so it is not
+              shown.
             </span>
           {:else}
             <span class="txt-heading-s">{profileName(actor)}</span>

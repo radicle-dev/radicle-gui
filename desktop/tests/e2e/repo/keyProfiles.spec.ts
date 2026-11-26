@@ -13,6 +13,7 @@ import {
 } from "@tests/support/collaboration.js";
 import {
   expect,
+  goto,
   test,
   useBackend,
   waitForCommand,
@@ -99,7 +100,7 @@ function reaction(page: Page) {
 }
 
 async function openAssignMenu(page: Page, rid: string) {
-  await page.goto(`/repos/${rid}/issues`);
+  await goto(page, `/repos/${rid}/issues`);
   await page.getByText("The notes are too quiet").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Assign" }).hover();
 }
@@ -163,13 +164,13 @@ test("typing a profile's name finds the person", async ({
   await typeMention(page, "@adams");
   await expect(suggestion(page, "Eve Adams")).toBeVisible();
 
-  await page.goto(`/repos/${rid}/issues`);
+  await goto(page, `/repos/${rid}/issues`);
   await page.getByRole("button", { name: "icon-search" }).last().click();
   await page.getByPlaceholder(/^Search issues/).fill("adams");
   await expect(other).toBeHidden();
   await expect(hers).toBeVisible();
 
-  await page.goto("/inbox");
+  await goto(page, "/inbox");
   await expect(hers).toBeVisible();
   await page.getByRole("button", { name: "icon-search" }).last().click();
   // Text that finds nothing hides the row, so its return is the name's doing.
@@ -179,7 +180,7 @@ test("typing a profile's name finds the person", async ({
   await expect(hers).toBeVisible();
 
   await page.addInitScript(() => localStorage.setItem("labs.boards", "true"));
-  await page.goto(`/repos/${rid}/board`);
+  await goto(page, `/repos/${rid}/board`);
   await waitForCommand(page, "create_board", async () => {
     await page.getByRole("button", { name: "Create board" }).first().click();
     await page
@@ -206,7 +207,7 @@ test("without the lab a profile's name finds nobody", async ({
   await typeAssignee(page, "adams");
   await expect(page.getByText("No one matches “adams”")).toBeVisible();
 
-  await page.goto(`/repos/${rid}/issues`);
+  await goto(page, `/repos/${rid}/issues`);
   await page.getByRole("button", { name: "icon-search" }).last().click();
   await page.getByPlaceholder(/^Search issues/).fill("adams");
   await expect(page.getByText("The notes are too quiet")).toBeHidden();

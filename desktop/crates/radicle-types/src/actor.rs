@@ -21,9 +21,9 @@ pub use identity::{
     identity_history, initial_doc, open_revisions, removed_doc, repo_name, resolve, retired_doc,
 };
 pub use profile::{
-    ActorProfile, PROFILE_PATH, ProfileFile, ProfileImage, ProfileImages, ProfileLink,
-    changed_fields, profile_changes, profile_tree, profile_tree_with, read_profile,
-    with_shown_pictures,
+    ActorProfile, LinkPart, PROFILE_PATH, ProfileField, ProfileFile, ProfileImage, ProfileImages,
+    ProfileLink, ProfileRefusal, RefusedLink, changed_fields, profile_changes, profile_tree,
+    profile_tree_with, read_profile, with_shown_pictures,
 };
 
 /// Drops the entries of `object` that `fields` does not name, and says whether
@@ -281,6 +281,14 @@ pub struct ActorInfo {
     pub profile_newer: bool,
     /// The profile file cannot be read; a save replaces it.
     pub profile_unreadable: bool,
+    /// Why a save would refuse `profile` as the file holds it, naming the
+    /// field; unset when a save would accept it. Such a profile shows in
+    /// place of no key, so other people see the alias. It still comes with
+    /// the actor: the user's own is theirs to fix, and a page that shows
+    /// another person's leaves it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile_refused: Option<ProfileRefusal>,
     /// The commit the profile was read from.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(as = "Option<String>", optional)]
@@ -304,19 +312,20 @@ pub struct ActorFork {
     /// The commit that controller's branch is on.
     #[ts(as = "String")]
     pub head: git::Oid,
-    /// Unset when that version holds no profile this Desktop can read.
+    /// Unset when that version holds no profile this Desktop can read, or
+    /// one a save would refuse.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub profile: Option<ActorProfile>,
     /// The profile as it was where the two versions split. Unset when they
     /// split at no one commit, or that commit holds no profile this Desktop
-    /// can read in full.
+    /// can read in full, or one a save would refuse.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub base: Option<ActorProfile>,
     /// What that version changed since the two split, as a unified diff of
-    /// the profile cleaned as it is for display. Unset when `base` is, or
-    /// that version holds no profile this Desktop can read.
+    /// the profile cleaned as it is for display. Unset when `base` or
+    /// `profile` is.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub changes: Option<String>,

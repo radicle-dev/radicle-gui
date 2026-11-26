@@ -15,7 +15,13 @@ import {
 async function splitProfile(
   page: Page,
   peer: RadiclePeer,
-  fork: { profileNewer: boolean; otherFiles: boolean; base?: object },
+  fork: {
+    profileNewer: boolean;
+    otherFiles: boolean;
+    base?: object;
+    profile?: undefined;
+    changes?: undefined;
+  },
 ) {
   await api(page, peer, "create_actor", {
     profile: { version: 1, displayName: "alice" },
@@ -118,4 +124,44 @@ test("discarding keeps what only the other device changed", async ({
   await page.getByRole("button", { name: "Discard" }).click();
 
   await expect(bio).toHaveValue("from phone");
+});
+
+test("a version that cannot be shown is replaced without filling the form", async ({
+  page,
+  peer,
+}) => {
+  // With the version both started from, a missing profile would compare as
+  // one that emptied every field.
+  await splitProfile(page, peer, {
+    profileNewer: false,
+    otherFiles: true,
+    base: { version: 1, displayName: "alice", bio: "from before" },
+    profile: undefined,
+    changes: undefined,
+  });
+
+  await expect(
+    page.getByText(/That version's profile cannot be shown/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/also changed other files in the repository/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /View raw changes/ }),
+  ).toBeHidden();
+  const name = page
+    .locator(".field", { hasText: "Display name" })
+    .getByRole("textbox");
+  await expect(name).toHaveValue("alice");
+
+  // Nor does going back to the form as it opened take anything from it.
+  await name.fill("bob");
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(name).toHaveValue("alice");
+
+  await page.unroute(/\/actor$/);
+  await waitForCommand(page, "update_actor_profile", () =>
+    page.getByRole("button", { name: "Save profile" }).click(),
+  );
+  await expect(page.getByText(/Also edited on/)).toBeHidden();
 });

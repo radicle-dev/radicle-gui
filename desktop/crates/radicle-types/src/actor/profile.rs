@@ -265,23 +265,43 @@ fn has_scheme(url: &str, schemes: &[&str]) -> bool {
 impl ActorProfile {
     /// The first field that breaks a limit, as a message for the form.
     pub fn validate(&self) -> Result<(), String> {
+        self.refusal()
+            .map_or(Ok(()), |refusal| Err(refusal.message))
+    }
+
+    /// Why a save would refuse the profile: the first field that breaks a
+    /// limit, with the message `validate` gives. `None` if a save accepts it.
+    pub fn refusal(&self) -> Option<ProfileRefusal> {
+        use ProfileField as Field;
+
+        let refuse = |field: Field, message: String| {
+            Some(ProfileRefusal {
+                field,
+                link: None,
+                message,
+            })
+        };
+
         if is_blank(&self.display_name) {
-            return Err("display name is required".to_string());
+            return refuse(Field::DisplayName, "display name is required".to_string());
         }
 
         let strings = [
-            ("display name", Some(&self.display_name)),
-            ("full name", self.full_name.as_ref()),
-            ("pronouns", self.pronouns.as_ref()),
-            ("bio", self.bio.as_ref()),
-            ("location", self.location.as_ref()),
-            ("time zone", self.timezone.as_ref()),
-            ("avatar", self.avatar.as_ref()),
-            ("banner", self.banner.as_ref()),
+            (Field::DisplayName, "display name", Some(&self.display_name)),
+            (Field::FullName, "full name", self.full_name.as_ref()),
+            (Field::Pronouns, "pronouns", self.pronouns.as_ref()),
+            (Field::Bio, "bio", self.bio.as_ref()),
+            (Field::Location, "location", self.location.as_ref()),
+            (Field::Timezone, "time zone", self.timezone.as_ref()),
+            (Field::Avatar, "avatar", self.avatar.as_ref()),
+            (Field::Banner, "banner", self.banner.as_ref()),
         ];
-        for (field, value) in strings {
+        for (field, name, value) in strings {
             if value.is_some_and(|v| v.chars().count() > MAX_STRING) {
-                return Err(format!("{field} cannot exceed {MAX_STRING} characters"));
+                return refuse(
+                    field,
+                    format!("{name} cannot exceed {MAX_STRING} characters"),
+                );
             }
         }
 
@@ -289,41 +309,68 @@ impl ActorProfile {
         // runs code or reads local files never gets signed. Nor does an
         // address with characters that do not show: cleaning it would point
         // it somewhere else.
-        for (field, value) in [("avatar", &self.avatar), ("banner", &self.banner)] {
+        let images = [
+            (Field::Avatar, "avatar", &self.avatar),
+            (Field::Banner, "banner", &self.banner),
+        ];
+        for (field, name, value) in images {
             let Some(image) = value else { continue };
             if image.chars().any(is_hidden) {
-                return Err(format!("{field} cannot hold characters that do not show"));
+                return refuse(
+                    field,
+                    format!("{name} cannot hold characters that do not show"),
+                );
             }
             if !is_image_ref(image) {
-                return Err(format!(
-                    "{field} must be a path in the repository or a web URL"
-                ));
+                return refuse(
+                    field,
+                    format!("{name} must be a path in the repository or a web URL"),
+                );
             }
         }
 
         if self.links.len() > MAX_LINKS {
-            return Err(format!("at most {MAX_LINKS} links are allowed"));
+            return refuse(
+                Field::Links,
+                format!("at most {MAX_LINKS} links are allowed"),
+            );
         }
-        for link in &self.links {
+        // A link whose address shows nothing is dropped from the profile as
+        // it is displayed, so it has no place there.
+        let shown = |link: &ProfileLink| !clean_text(&link.url).is_empty();
+        for (index, link) in self.links.iter().enumerate() {
             let length = link.url.chars().count();
-            if length == 0 || length > MAX_STRING {
-                return Err(format!("a link must be 1 to {MAX_STRING} characters"));
-            }
-            if link.url.chars().any(is_hidden) {
-                return Err("a link cannot hold characters that do not show".to_string());
-            }
-            if !has_scheme(&link.url, LINK_SCHEMES) {
-                return Err("a link must be a web URL, a mailto: address or a rad: URI".to_string());
-            }
-            if link
+            let url = |message: String| Some((LinkPart::Url, message));
+            let broken = if length == 0 || length > MAX_STRING {
+                url(format!("a link must be 1 to {MAX_STRING} characters"))
+            } else if link.url.chars().any(is_hidden) {
+                url("a link cannot hold characters that do not show".to_string())
+            } else if !has_scheme(&link.url, LINK_SCHEMES) {
+                url("a link must be a web URL, a mailto: address or a rad: URI".to_string())
+            } else if link
                 .label
                 .as_ref()
                 .is_some_and(|l| l.chars().count() > MAX_LABEL)
             {
-                return Err(format!("a link label cannot exceed {MAX_LABEL} characters"));
+                Some((
+                    LinkPart::Label,
+                    format!("a link label cannot exceed {MAX_LABEL} characters"),
+                ))
+            } else {
+                None
+            };
+            if let Some((part, message)) = broken {
+                let place = self.links[..index].iter().filter(|l| shown(l)).count();
+
+                return Some(ProfileRefusal {
+                    field: Field::Links,
+                    link: shown(link).then_some(RefusedLink { place, part }),
+                    message,
+                });
             }
         }
-        Ok(())
+
+        None
     }
 
     /// The file as written to the repository: its text cleaned, its addresses
@@ -373,8 +420,9 @@ impl ActorProfile {
         self
     }
 
-    /// The profile in a file of any version, see `ActorProfile`.
-    fn from_json(bytes: &[u8]) -> Option<ReadProfile> {
+    /// The profile in a file of any version, see `ActorProfile`, with why a
+    /// save would refuse it, if it would.
+    fn from_json(bytes: &[u8]) -> Option<(ReadProfile, Option<ProfileRefusal>)> {
         let mut value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
         let version = value.get("version")?.as_u64()?;
         if version == 0 {
@@ -393,13 +441,13 @@ impl ActorProfile {
         let profile: Self = serde_json::from_value(value).ok()?;
         // Checked as a save checks it, before the addresses are cleaned:
         // cleaning one would point it somewhere else.
-        let valid = profile.clone().normalized().validate().is_ok();
-
-        Some(ReadProfile {
+        let refusal = profile.clone().normalized().refusal();
+        let read = ReadProfile {
             profile: profile.cleaned(),
             newer,
-            valid,
-        })
+        };
+
+        Some((read, refusal))
     }
 
     fn to_json(&self) -> Result<Vec<u8>, serde_json::Error> {
@@ -415,8 +463,63 @@ pub struct ReadProfile {
     /// The file is newer than `PROFILE_VERSION`; writing it back would drop
     /// fields.
     pub newer: bool,
-    /// A save would accept the profile as the file holds it.
-    pub valid: bool,
+}
+
+/// Why a save would refuse a profile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
+#[ts(export_to = "actor/")]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileRefusal {
+    /// The field that breaks a limit.
+    pub field: ProfileField,
+    /// The link a refusal about one link is about. Unset for one about the
+    /// links as a whole, and for a link that is not displayed: its address
+    /// shows nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link: Option<RefusedLink>,
+    /// What the limit is, naming the field in words.
+    pub message: String,
+}
+
+/// The link a save would refuse a profile for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "actor/")]
+pub struct RefusedLink {
+    /// Its place among the links of the profile as it is displayed.
+    pub place: usize,
+    /// Which of its two values breaks the limit.
+    pub part: LinkPart,
+}
+
+/// A value of a link, by its name in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "actor/")]
+pub enum LinkPart {
+    Url,
+    Label,
+}
+
+/// A field of the profile, by its name in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "actor/")]
+pub enum ProfileField {
+    DisplayName,
+    FullName,
+    Pronouns,
+    Bio,
+    Location,
+    Timezone,
+    Avatar,
+    Banner,
+    Links,
 }
 
 /// What a commit's tree holds at `PROFILE_PATH`.
@@ -427,7 +530,12 @@ pub enum ProfileFile {
     /// A file this version cannot read: not JSON, not its version's schema, or
     /// over `MAX_PROFILE_BYTES`. A save replaces it, so the user is told.
     Unreadable,
+    /// A profile a save would accept.
     Read(Box<ReadProfile>),
+    /// A profile a save would refuse, and why. It shows in place of no key
+    /// and as no other device's version; the user's own is shown, for them
+    /// to fix.
+    Refused(Box<ReadProfile>, ProfileRefusal),
 }
 
 /// `parent`'s tree, or an empty one, with `profile` at `PROFILE_PATH`.
@@ -578,11 +686,11 @@ pub fn read_profile(
         return Ok(ProfileFile::Missing);
     };
 
-    Ok(
-        ActorProfile::from_json(blob.content()).map_or(ProfileFile::Unreadable, |read| {
-            ProfileFile::Read(Box::new(read))
-        }),
-    )
+    Ok(match ActorProfile::from_json(blob.content()) {
+        None => ProfileFile::Unreadable,
+        Some((read, None)) => ProfileFile::Read(Box::new(read)),
+        Some((read, Some(refusal))) => ProfileFile::Refused(Box::new(read), refusal),
+    })
 }
 
 /// `profile` with only the pictures that can be shown from `commit`'s tree.
