@@ -4,6 +4,16 @@
   export let command: string;
   export let fullWidth: boolean = false;
   export let showPrompt: boolean = true;
+
+  let text: HTMLSpanElement;
+
+  // Select the whole command on a plain click, but keep a dragged selection.
+  function selectCommand() {
+    const selection = window.getSelection();
+    if (selection?.isCollapsed) {
+      selection.selectAllChildren(text);
+    }
+  }
 </script>
 
 <style>
@@ -33,7 +43,6 @@
     scrollbar-width: none;
   }
   .prompt {
-    margin-right: 1ch;
     user-select: none;
   }
   .clipboard {
@@ -55,8 +64,10 @@
 
 <div class="wrapper" class:full-width={fullWidth}>
   <div class="cmd" class:full-width={fullWidth}>
-    <div class="text">
-      {#if showPrompt}<span class="prompt">$</span>{/if}{command}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+    <div class="text" on:click={selectCommand}>
+      {#if showPrompt}<span class="prompt">$</span>{/if}
+      <span bind:this={text}>{command}</span>
     </div>
     <div class="clipboard">
       <Clipboard text={command} />

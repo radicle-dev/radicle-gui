@@ -45,6 +45,11 @@ test("copy to clipboard", async ({ page, browserName, context }) => {
       .first()
       .click();
     await expectClipboard(`rad clone ${sourceBrowsingRid}`);
+
+    await page.getByText(`rad clone ${sourceBrowsingRid}`).click();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+      `rad clone ${sourceBrowsingRid}`,
+    );
   }
 
   // `git clone` URL.
