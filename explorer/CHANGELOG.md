@@ -36,6 +36,9 @@
   detection only matches identical files when the changed files exceed 1 MiB
   each or 32 MiB in total. `git diff --numstat`, here and in
   `/diff/:base/:oid/stats`, treats files over 1 MiB as binary
+- **Concurrent diff limit**: At most 4 commit, diff and diff stats requests
+  compute diffs at the same time. Others wait up to 10 seconds, then get a 503
+  with `Retry-After`
 
 ## radicle-httpd + radicle-search 0.31.0
 

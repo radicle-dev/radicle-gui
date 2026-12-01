@@ -506,7 +506,9 @@ async fn commit_handler(
     Path((rid, sha)): Path<(String, Oid)>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
+    let permit = ctx.diff_permit().await?;
     let response = api::blocking(move || {
+        let _permit = permit;
         let (storage, _) = ctx.repo(rid)?;
         let repo = Repository::open(storage.path())?;
         let commit = repo.commit(sha)?;
@@ -555,7 +557,9 @@ async fn diff_handler(
     Path((rid, base, oid)): Path<(String, Oid, Oid)>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
+    let permit = ctx.diff_permit().await?;
     let response = api::blocking(move || {
+        let _permit = permit;
         let (storage, _) = ctx.repo(rid)?;
         let repo = Repository::open(storage.path())?;
         let base = repo.commit(base)?;
@@ -971,7 +975,9 @@ async fn diff_stats_handler(
     Path((rid, base, oid)): Path<(String, Oid, Oid)>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
+    let permit = ctx.diff_permit().await?;
     let stats = api::blocking(move || {
+        let _permit = permit;
         let (repo, _) = ctx.repo(rid)?;
         diff_stats(&repo, base, oid)
     })

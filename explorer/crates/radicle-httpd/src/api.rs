@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use serde_json::{json, Value};
@@ -80,9 +81,17 @@ pub struct Context {
     /// [`RepoId`]. Used to resolve alias path segments to a repo and to
     /// advertise a repo's short name in its info.
     repo_aliases: Arc<HashMap<String, RepoId>>,
+    /// Permits for diffing commits, see [`Context::diff_permit`].
+    diffs: Arc<tokio::sync::Semaphore>,
 }
 
 impl Context {
+    /// The number of commit diffs computed at the same time. Each one stays
+    /// within about 150 MiB under the diff limits in `api::v1::repos`, so
+    /// this bounds httpd's memory under many concurrent requests for large
+    /// diffs.
+    const CONCURRENT_DIFFS: usize = 4;
+
     pub fn new(
         profile: Arc<Profile>,
         web_config: WebConfig,
@@ -123,7 +132,31 @@ impl Context {
             web_config,
             search,
             repo_aliases: Arc::new(options.aliases.clone()),
+            diffs: Arc::new(tokio::sync::Semaphore::new(Self::CONCURRENT_DIFFS)),
         })
+    }
+
+    /// How long a request waits for a permit to diff commits before it
+    /// fails. Waiting requests take no memory beyond the request itself.
+    const DIFF_PERMIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// Wait for a permit to diff commits, or fail with [`error::Error::Busy`]
+    /// after [`Context::DIFF_PERMIT_TIMEOUT`]. The permit is held until it
+    /// is dropped, so a request whose client disconnects keeps it while its
+    /// blocking task runs.
+    #[allow(clippy::result_large_err)]
+    pub(crate) async fn diff_permit(
+        &self,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, error::Error> {
+        match tokio::time::timeout(
+            Self::DIFF_PERMIT_TIMEOUT,
+            self.diffs.clone().acquire_owned(),
+        )
+        .await
+        {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) | Err(_) => Err(error::Error::Busy),
+        }
     }
 
     /// Resolve a repo path segment (RID or alias) to a [`RepoId`], mapping an

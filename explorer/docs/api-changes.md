@@ -46,6 +46,9 @@ Explorer supports httpd 0.28.0 and newer, set by `minimumSupportedVersion` in
   files as binary.
 - Changed in place: `git diff --numstat`, also behind `/diff/:base/:oid/stats`,
   counts files over 1 MiB as binary, with no lines.
+- Changed in place: the commit, diff and diff stats endpoints return 503 with
+  `Retry-After` when no diff slot frees up within 10 seconds. Older clients show
+  it as a failed request.
 - Read by: client.
 
 ## 0.31.0

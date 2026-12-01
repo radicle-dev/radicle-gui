@@ -14,6 +14,10 @@ pub enum Error {
     #[error("entity not found")]
     NotFound,
 
+    /// Too many requests of a kind are in progress.
+    #[error("too many requests in progress, retry later")]
+    Busy,
+
     /// A blocking task failed to complete.
     #[error(transparent)]
     Task(#[from] tokio::task::JoinError),
@@ -114,8 +118,10 @@ impl IntoResponse for Error {
             Error::Surf(e) => surf_not_found_message(e),
             _ => None,
         };
+        let busy = matches!(self, Error::Busy);
         let (status, msg) = match self {
             Error::NotFound => (StatusCode::NOT_FOUND, None),
+            Error::Busy => (StatusCode::SERVICE_UNAVAILABLE, Some(message)),
             Error::CobStore(e @ radicle::cob::store::Error::NotFound(_, _)) => {
                 (StatusCode::NOT_FOUND, Some(e.to_string()))
             }
@@ -154,6 +160,9 @@ impl IntoResponse for Error {
             "code": status.as_u16()
         }));
 
+        if busy {
+            return (status, [(axum::http::header::RETRY_AFTER, "1")], body).into_response();
+        }
         (status, body).into_response()
     }
 }
@@ -166,5 +175,14 @@ mod tests {
     fn not_found_maps_to_404() {
         let response = Error::NotFound.into_response();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn busy_maps_to_503_with_retry_after() {
+        let response = Error::Busy.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(response
+            .headers()
+            .contains_key(axum::http::header::RETRY_AFTER));
     }
 }
