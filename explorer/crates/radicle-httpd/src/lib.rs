@@ -39,6 +39,8 @@ mod api;
 mod axum_extra;
 mod cache;
 mod children;
+#[cfg(feature = "artifacts")]
+mod fisl;
 mod git;
 pub mod logger;
 mod raw;
@@ -232,20 +234,22 @@ fn router(options: Options, profile: Arc<Profile>, ctx: api::Context) -> anyhow:
     let api_router = api::router(ctx);
     let aliases = Arc::new(options.aliases);
     let git_router = git::router(profile.clone(), aliases.clone());
-    let raw_router = raw::router(profile, aliases);
+    let raw_router = raw::router(profile.clone(), aliases);
 
     let app = Router::new()
         .route("/", get(root_index_handler))
         .merge(git_router)
         .nest("/api", api_router)
-        .nest("/raw", raw_router)
-        .layer(
-            CorsLayer::new()
-                .max_age(Duration::from_secs(86400))
-                .allow_origin(cors::Any)
-                .allow_methods([Method::GET])
-                .allow_headers([CONTENT_TYPE]),
-        );
+        .nest("/raw", raw_router);
+    #[cfg(feature = "artifacts")]
+    let app = app.merge(fisl::router(profile));
+    let app = app.layer(
+        CorsLayer::new()
+            .max_age(Duration::from_secs(86400))
+            .allow_origin(cors::Any)
+            .allow_methods([Method::GET])
+            .allow_headers([CONTENT_TYPE]),
+    );
 
     Ok(app)
 }

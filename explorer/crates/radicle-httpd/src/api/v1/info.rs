@@ -25,6 +25,8 @@ struct HttpdInfo {
     /// Whether this httpd was built with release support. A repo can still
     /// lack release counts, when this httpd fails to count them.
     releases: bool,
+    /// Whether this httpd serves FISL lookups at `/routing/locations`.
+    fisl: bool,
 }
 
 #[derive(Serialize)]
@@ -43,6 +45,7 @@ async fn info_handler(State(ctx): State<Context>) -> impl IntoResponse {
     let httpd = HttpdInfo {
         search_available: ctx.search().is_some(),
         releases: cfg!(feature = "artifacts"),
+        fisl: cfg!(feature = "artifacts"),
     };
     Ok::<_, Error>(cached_response(Info { node, httpd }, 600))
 }
@@ -70,6 +73,7 @@ mod routes {
         let body: Value = response.json().await;
         assert_eq!(body["httpd"]["searchAvailable"], false);
         assert_eq!(body["httpd"]["releases"], cfg!(feature = "artifacts"));
+        assert_eq!(body["httpd"]["fisl"], cfg!(feature = "artifacts"));
         assert!(body["node"].is_object());
     }
 }

@@ -28,6 +28,7 @@ Options
     --alias, -a    <alias> <rid>     Provide alias and RID pairs to use in place of the RID for a repository,
                                      e.g. heartwood and rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 to produce https://seed.radicle.dev/heartwood.git
                                      Aliases work anywhere the RID is accepted: git clone, the JSON API and raw endpoints.
+                                     "routing" is reserved for FISL lookups and cannot be an alias.
     --cache        <number>          Max amount of items in cache for /tree endpoints (default: 100)
     --version, -v                    Print program version
     --help, -h                       Print help
@@ -100,6 +101,7 @@ fn parse_options() -> anyhow::Result<httpd::Options> {
             }
             Long("alias") | Short('a') => {
                 let alias: String = parser.value()?.parse()?;
+                check_alias(&alias)?;
                 let id: RepoId = parser.value()?.parse()?;
 
                 aliases.insert(alias, id);
@@ -173,10 +175,24 @@ fn parse_timeout_ms_from_env(var: &str, default_ms: u64) -> anyhow::Result<std::
     Ok(std::time::Duration::from_millis(ms))
 }
 
+/// Reject an alias that would shadow a top-level route.
+fn check_alias(alias: &str) -> anyhow::Result<()> {
+    if alias == "routing" {
+        bail!("--alias: \"routing\" is reserved for FISL lookups");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn alias_routing_is_reserved() {
+        assert!(check_alias("routing").is_err());
+        assert!(check_alias("heartwood").is_ok());
+    }
 
     // Process-global env vars: each test uses its own variable name so
     // parallel runs don't race.
