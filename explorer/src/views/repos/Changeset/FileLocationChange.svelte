@@ -17,13 +17,11 @@
 
 <style>
   .wrapper {
-    border: 1px solid var(--color-border-mid);
-    border-radius: var(--border-radius-md);
     line-height: 1.5rem;
   }
   .header {
     align-items: center;
-    background: none;
+    background-color: var(--color-surface-canvas);
     border-radius: 0;
     display: flex;
     flex-direction: row;
