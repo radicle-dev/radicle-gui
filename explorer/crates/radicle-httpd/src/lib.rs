@@ -51,6 +51,26 @@ mod tracing_extra;
 /// Default cache HTTP size.
 pub const DEFAULT_CACHE_SIZE: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 
+/// Whether the artifact cache holds every repository. FISL answers 503 until
+/// it does, since a lookup could otherwise miss locations.
+#[derive(Clone, Default)]
+pub(crate) struct CacheReadiness {
+    #[cfg(feature = "artifacts")]
+    check: Arc<std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>>,
+}
+
+#[cfg(feature = "artifacts")]
+impl CacheReadiness {
+    /// Take readiness from `check`. Only the first call has an effect.
+    pub(crate) fn set(&self, check: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.check.set(Box::new(check));
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.check.get().is_some_and(|check| check())
+    }
+}
+
 /// Resolve a repo path segment to a [`RepoId`]. The segment may be either a
 /// canonical RID or one of the aliases configured via `--alias`. Returns
 /// `None` when it is neither, letting each caller map that to its own error.
@@ -110,6 +130,20 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     let profile = Arc::new(profile);
     let ctx = api::Context::new(profile.clone(), web_config.clone(), &options)?;
 
+    // Opening the cache and subscribing to node events block, so keep them off
+    // the runtime. Startup does not wait for them. A plain thread, since it may
+    // retry for the life of the process and must not hold up shutdown.
+    let cache_ready = CacheReadiness::default();
+    #[cfg(feature = "artifacts")]
+    {
+        let profile = profile.clone();
+        let cache_ready = cache_ready.clone();
+        std::thread::Builder::new()
+            .name("artifact-cache-start".into())
+            .spawn(move || start_artifact_refresher(&profile, &cache_ready))
+            .context("Unable to start the artifact cache refresher")?;
+    }
+
     #[cfg(unix)]
     tokio::spawn(async move {
         let mut sighup = signal(SignalKind::hangup()).expect("Failed to register SIGHUP handler");
@@ -135,7 +169,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         }
     });
 
-    let app = router(options, profile, ctx)?
+    let app = router(options, profile, ctx, cache_ready)?
         .layer(middleware::from_fn(tracing_middleware))
         .layer(
             TraceLayer::new_for_http()
@@ -170,6 +204,53 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     tokio::select! {
         result = server => result.map_err(anyhow::Error::from),
         () = drain(termination, drained) => Ok(()),
+    }
+}
+
+/// How often the artifact cache refresher sweeps every repository, to catch
+/// changes its node event stream missed.
+#[cfg(feature = "artifacts")]
+const ARTIFACT_SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// How long to wait before the first retry when the artifact cache refresher
+/// fails to start. It doubles on each failure, up to
+/// [`ARTIFACT_RETRY_MAX`].
+#[cfg(feature = "artifacts")]
+const ARTIFACT_RETRY_MIN: Duration = Duration::from_secs(5);
+#[cfg(feature = "artifacts")]
+const ARTIFACT_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+
+/// Keep the artifact cache fresh from node events, so the FISL endpoint can
+/// answer from the cache alone. `cache_ready` turns true once the first sweep
+/// is done. Until a refresher starts it stays false, and FISL answers 503.
+///
+/// Starting fails only if the cache cannot be opened or migrated, for example
+/// while another process holds its write lock, so retry until it starts.
+#[cfg(feature = "artifacts")]
+fn start_artifact_refresher(profile: &Profile, cache_ready: &CacheReadiness) {
+    use radicle_artifact::cache::refresher::Refresher;
+
+    let mut delay = ARTIFACT_RETRY_MIN;
+    loop {
+        match Refresher::spawn(
+            profile.storage.clone(),
+            radicle_artifact::cache_db_path(profile.cobs()),
+            radicle::node::Node::new(profile.socket_from_env()),
+            ARTIFACT_SWEEP_INTERVAL,
+        ) {
+            Ok(refresher) => {
+                cache_ready.set(move || refresher.is_ready());
+                tracing::info!("artifact cache refresher started");
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "artifact cache refresher failed to start, retrying in {delay:?}: {e}"
+                );
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(ARTIFACT_RETRY_MAX);
+            }
+        }
     }
 }
 
@@ -230,7 +311,12 @@ impl TerminationSignals {
 }
 
 /// Create a router consisting of other sub-routers.
-fn router(options: Options, profile: Arc<Profile>, ctx: api::Context) -> anyhow::Result<Router> {
+fn router(
+    options: Options,
+    profile: Arc<Profile>,
+    ctx: api::Context,
+    cache_ready: CacheReadiness,
+) -> anyhow::Result<Router> {
     let api_router = api::router(ctx);
     let aliases = Arc::new(options.aliases);
     let git_router = git::router(profile.clone(), aliases.clone());
@@ -242,7 +328,9 @@ fn router(options: Options, profile: Arc<Profile>, ctx: api::Context) -> anyhow:
         .nest("/api", api_router)
         .nest("/raw", raw_router);
     #[cfg(feature = "artifacts")]
-    let app = app.merge(fisl::router(profile));
+    let app = app.merge(fisl::router(profile, cache_ready));
+    #[cfg(not(feature = "artifacts"))]
+    let _ = cache_ready;
     let app = app.layer(
         CorsLayer::new()
             .max_age(Duration::from_secs(86400))
@@ -315,7 +403,7 @@ mod routes {
         let web_config = crate::api::WebConfig::from_profile(&profile);
         let profile = std::sync::Arc::new(profile);
         let ctx = crate::api::Context::new(profile.clone(), web_config, &options).unwrap();
-        let app = super::router(options, profile, ctx)
+        let app = super::router(options, profile, ctx, super::CacheReadiness::default())
             .unwrap()
             .layer(MockConnectInfo(DualAddr::Tcp(SocketAddr::from((
                 [0, 0, 0, 0],

@@ -5,9 +5,10 @@
 //! `GET /routing/locations/{cid}/{json|jsonl}`
 //!
 //! Locations come from the artifact cache only, which a background refresher
-//! keeps fresh from node events, so a lookup never walks storage. Without a
-//! usable cache, a lookup returns 503. A CID with no known locations returns an
-//! empty 200, as the spec requires.
+//! keeps fresh from node events, so a lookup never walks storage. Until the
+//! refresher's first sweep is done, or without a usable cache, a lookup returns
+//! 503. A CID with no known locations returns an empty 200, as the spec
+//! requires.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::str::FromStr;
@@ -25,27 +26,32 @@ use radicle_artifact::{cache, cache_db_path, Cid};
 use serde::Serialize;
 use url::Url;
 
+use crate::CacheReadiness;
+
 /// `max-age` for a response with locations. The cache records no expiry, so
 /// it is kept short, as the spec asks.
 const MAX_AGE: u64 = 60;
 /// `max-age` for an empty response, so a newly published location is found
 /// soon.
 const MAX_AGE_EMPTY: u64 = 5;
+/// `Retry-After` while the cache is unavailable, in seconds.
+const RETRY_AFTER: u64 = 30;
 
 /// Multicodec codes a DASL or BDASL CID may use.
 const CODEC_RAW: u64 = 0x55;
 const CODEC_DRISL: u64 = 0x71;
 const HASH_SHA2_256: u64 = 0x12;
 const HASH_BLAKE3: u64 = 0x1e;
+
 /// Iroh collections. Not DASL: accepted as an extension so that Radicle
 /// collection artifacts resolve too.
 const CODEC_BLAKE3_HASHSEQ: u64 = 0x80;
 
-pub fn router(profile: Arc<Profile>) -> Router {
+pub fn router(profile: Arc<Profile>, cache_ready: CacheReadiness) -> Router {
     Router::new()
         .route("/routing/locations/{cid}", get(redirect_handler))
         .route("/routing/locations/{cid}/{format}", get(locations_handler))
-        .with_state(profile)
+        .with_state((profile, cache_ready))
 }
 
 /// One FISL location record: the URLs one publisher announced for a CID.
@@ -92,7 +98,7 @@ async fn redirect_handler(Path(cid): Path<String>) -> Response {
 
 /// `GET /routing/locations/{cid}/{format}`
 async fn locations_handler(
-    State(profile): State<Arc<Profile>>,
+    State((profile, cache_ready)): State<(Arc<Profile>, CacheReadiness)>,
     Path((cid, format)): Path<(String, String)>,
 ) -> Response {
     let Ok(format) = format.parse::<Format>() else {
@@ -101,16 +107,17 @@ async fn locations_handler(
     let Some(cid) = parse_cid(&cid) else {
         return (StatusCode::BAD_REQUEST, "not a DASL or BDASL CID").into_response();
     };
+    // An incomplete cache would give a final-looking answer that misses
+    // locations.
+    if !cache_ready.is_ready() {
+        return unavailable("artifact cache not ready");
+    }
 
     match tokio::task::spawn_blocking(move || lookup(&profile, &cid)).await {
         Ok(Ok(records)) => respond(records, format),
         Ok(Err(err @ cache::Error::Unavailable(_))) => {
             tracing::error!("FISL lookup failed: {err}");
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "artifact cache unavailable",
-            )
-                .into_response()
+            unavailable("artifact cache unavailable")
         }
         Ok(Err(err)) => {
             tracing::error!("FISL lookup failed: {err}");
@@ -188,6 +195,18 @@ fn is_public(profile: &Profile, rid: RepoId) -> bool {
         .is_some_and(|doc| doc.visibility().is_public())
 }
 
+fn unavailable(message: &'static str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [
+            (header::RETRY_AFTER, RETRY_AFTER.to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        message,
+    )
+        .into_response()
+}
+
 fn respond(records: Vec<Record>, format: Format) -> Response {
     let max_age = if records.is_empty() {
         MAX_AGE_EMPTY
@@ -238,7 +257,9 @@ mod routes {
     const MIRROR: &str = "https://mirror.example.com/linux-amd64.tar.gz";
 
     fn app(profile: Arc<Profile>) -> Router {
-        router(profile)
+        let cache_ready = CacheReadiness::default();
+        cache_ready.set(|| true);
+        router(profile, cache_ready)
     }
 
     /// Publish `urls` for `CID` in a new release on `rid`, then refresh the
@@ -336,6 +357,7 @@ mod routes {
     async fn test_fisl_unknown_cid_is_empty() {
         let tmp = tempfile::tempdir().unwrap();
         let profile = seed(tmp.path()).profile().clone();
+        // The refresher creates the cache before it is ready.
         cache::Writer::open(&profile.storage, cache_db_path(profile.cobs())).unwrap();
         let app = app(profile);
 
@@ -364,6 +386,33 @@ mod routes {
     }
 
     #[tokio::test]
+    async fn test_fisl_unavailable_until_cache_ready() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = seed(tmp.path()).profile().clone();
+        publish(&profile, RID, &[LOCATION]);
+        let cache_ready = CacheReadiness::default();
+        let app = router(profile.clone(), cache_ready.clone());
+
+        let response = get(&app, format!("/routing/locations/{CID}/json")).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+
+        // Before the first sweep ends, the refresher reports not ready.
+        let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        cache_ready.set({
+            let ready = ready.clone();
+            move || ready.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        let response = get(&app, format!("/routing/locations/{CID}/json")).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        ready.store(true, std::sync::atomic::Ordering::Relaxed);
+        let response = get(&app, format!("/routing/locations/{CID}/json")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn test_fisl_unavailable_without_cache() {
         let tmp = tempfile::tempdir().unwrap();
         let profile = seed(tmp.path()).profile().clone();
@@ -372,6 +421,8 @@ mod routes {
         // A missing cache is not created by a lookup.
         let response = get(&app, format!("/routing/locations/{CID}/json")).await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         assert!(!cache_db_path(profile.cobs()).exists());
 
         // A directory cannot be opened as the cache database.
