@@ -549,6 +549,10 @@
         title="The file may be too large for the seed node to serve, or it failed to load.">
         <Placeholder caption="Preview not available" inline />
       </div>
+    {:else if fileDiff.type === "binary" && fileDiff.tooLarge}
+      <div style:margin="1rem 0">
+        <Placeholder iconName="document" caption="Diff too large" inline />
+      </div>
     {:else}
       <div style:margin="1rem 0">
         <Placeholder iconName="binary" caption="Binary file" inline />

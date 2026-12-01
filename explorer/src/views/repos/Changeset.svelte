@@ -6,6 +6,7 @@
   import IconButton from "@app/components/IconButton.svelte";
   import Icon from "@app/components/Icon.svelte";
   import Observer, { intersection } from "@app/components/Observer.svelte";
+  import Placeholder from "@app/components/Placeholder.svelte";
 
   export let diff: Diff | undefined = undefined;
   export let files: Record<string, CommitBlob> | undefined = undefined;
@@ -14,6 +15,10 @@
   export let revision: string | undefined = undefined;
 
   let expanded = true;
+
+  $: filesLeftOut = diff?.truncated
+    ? diff.stats.filesChanged - diff.files.length
+    : 0;
 
   function pluralize(singular: string, count: number): string {
     return count === 1 ? singular : `${singular}s`;
@@ -63,6 +68,9 @@
     border-radius: var(--border-radius-md);
     overflow: clip;
   }
+  .files-left-out {
+    padding: 0.5rem 0 1rem 0;
+  }
   .summary {
     font: var(--txt-body-m-regular);
   }
@@ -76,7 +84,14 @@
 {#if diff}
   <div class="header">
     <div class="summary">
-      <span>{diffDescription(diff.files)}</span>
+      <span>
+        {#if filesLeftOut > 0}
+          {diff.stats.filesChanged}
+          {pluralize("file", diff.stats.filesChanged)} changed
+        {:else}
+          {diffDescription(diff.files)}
+        {/if}
+      </span>
       with
       <span class:additions={diff.stats.insertions > 0}>
         {diff.stats.insertions}
@@ -135,5 +150,13 @@
         </div>
       {/each}
     </Observer>
+    {#if filesLeftOut > 0}
+      <div class="files-left-out">
+        <Placeholder
+          iconName="document"
+          caption={`${filesLeftOut} more changed ${pluralize("file", filesLeftOut)} not shown, the diff is too large`}
+          inline />
+      </div>
+    {/if}
   </div>
 {/if}

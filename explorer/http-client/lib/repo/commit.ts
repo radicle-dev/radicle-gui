@@ -133,7 +133,7 @@ const diffContentSchema = discriminatedUnion("type", [
       literal("bothMissing"),
     ]),
   }),
-  object({ type: literal("binary") }),
+  object({ type: literal("binary"), tooLarge: boolean().optional() }),
   object({ type: literal("empty") }),
 ]);
 const diffChangesetSchema = object({
@@ -225,6 +225,7 @@ const diffSchema = object({
     insertions: number(),
     deletions: number(),
   }),
+  truncated: boolean().optional(),
 });
 
 type Commit = z.infer<typeof commitSchema>;
