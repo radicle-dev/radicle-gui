@@ -27,6 +27,9 @@ base64 = { version = "0.22.1" }
 chrono.workspace = true
 futures-util = { version = "0.3.32", default-features = false }
 hyper = { version = "1.6.0", default-features = false }
+# The same version as `radicle` uses, for the diff types `radicle::git::raw`
+# does not re-export.
+git2 = { version = "0.21.0", default-features = false }
 infer = { version = "0.19.0" }
 lexopt.workspace = true
 lru = { version = "0.18.2" }

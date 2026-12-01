@@ -2765,6 +2765,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "git2",
  "hyper",
  "infer",
  "lexopt",

@@ -37,6 +37,15 @@ Explorer supports httpd 0.28.0 and newer, set by `minimumSupportedVersion` in
 - Changed in place: `files` in the commit and diff responses leaves out blobs
   over 512 KiB, and blobs once the response holds 8 MiB of them. Both sides of a
   file are left out together. Older clients already handle a missing blob.
+- Added: `tooLarge` on a file's `binary` diff, for files httpd did not diff
+  because of their size, and `truncated` on the diff when any file was not
+  diffed or was left out. Both are optional in the client.
+- Changed in place: text files over the diff limits come back as `binary`, and
+  files after the first 3,000 are left out. A truncated diff takes its stats
+  from `git diff --numstat`, which counts every file. Older clients show these
+  files as binary.
+- Changed in place: `git diff --numstat`, also behind `/diff/:base/:oid/stats`,
+  counts files over 1 MiB as binary, with no lines.
 - Read by: client.
 
 ## 0.31.0

@@ -27,6 +27,15 @@
   response's inlined blobs stay within 8 MiB. Both sides of a file are inlined,
   or neither. The explorer shows files without inlined content without syntax
   highlighting or image previews
+- **Bounded diffs**: The commit and diff endpoints no longer diff a file with a
+  side over 1 MiB or 50,000 lines, and stop diffing files once a response holds
+  32 MiB of blobs or 50,000 hunk lines. These files come back as
+  `{"type": "binary"}` with `"tooLarge": true`. Files after the first 3,000 are
+  left out. The diff then gets `"truncated": true`, and its stats come from
+  `git diff --numstat`, so they still count every file. Rename and copy
+  detection only matches identical files when the changed files exceed 1 MiB
+  each or 32 MiB in total. `git diff --numstat`, here and in
+  `/diff/:base/:oid/stats`, treats files over 1 MiB as binary
 
 ## radicle-httpd + radicle-search 0.31.0
 
