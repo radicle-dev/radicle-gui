@@ -30,6 +30,11 @@
   $: baseUrl = repoInfo.baseUrl;
   $: isPrivate = repo.visibility.type === "private";
   $: tip = defaultBranchTip(repo);
+  $: tipCommit = tip
+    ? api.repo
+        .getAllCommits(repo.rid, { parent: tip, perPage: 1 })
+        .then(commits => commits[0])
+    : undefined;
 </script>
 
 <style>
@@ -229,9 +234,8 @@
           <Icon name="patch" />
           {repo.cobs.patches.open}
         {/if}
-        {#await tip && api.repo.getCommitBySha(repo.rid, tip) then result}
-          {#if result}
-            {@const commit = result.commit}
+        {#await tipCommit then commit}
+          {#if commit}
             <span
               class="txt-body-m-regular"
               style:margin-left="auto"
