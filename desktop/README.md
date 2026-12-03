@@ -38,6 +38,38 @@ npm run tauri build
 
 Then run one of the builds that the script outputs at the end.
 
+### Windows x64 offline preview
+
+On a macOS or Linux packaging host with NSIS, jq, curl and shasum, run:
+
+```sh
+scripts/package-windows path/to/windows-x64-release path/to/Radicle-x64.msi
+```
+
+The first argument is the directory containing the Windows release build of
+`radicle-tauri.exe` and its matching `WebView2Loader.dll`. The second is the
+Heartwood 1.10.3 Windows x64 MSI from the [upstream CI run][windows-msi].
+The recipe checks the MSI and both vendor installers by SHA-256. For an
+offline build, set `WINDOWS_PAYLOAD_DIR` to a directory containing the two
+pinned vendor installers named `GitSetup.exe` and `WebView2Setup.exe`.
+
+The unsigned preview appears in `releases/<version>/`. Setup provides the
+Radicle CLI, node, Git helper, Git for Windows and the Evergreen WebView2
+Runtime. Windows can request administrator approval. Search for **Radicle
+Desktop Preview** in Start. Git and WebView2 remain available to other apps
+after removing Desktop.
+
+The Desktop build tested with this recipe used the synchronous artifact
+client's [Windows socket change][windows-socket]. Until it is available in
+the pinned client dependency, a Windows build needs that change separately.
+To test the installed toolchain, run `.\tests\windows-peers.ps1` in a fresh
+Windows PowerShell with Git and Radicle on PATH. It creates two disposable
+identities, pushes a commit and patch, and checks the second peer's clone
+over loopback.
+
+[windows-msi]: https://github.com/radicle-dev/heartwood/actions/runs/34253400986
+[windows-socket]: https://radicle.network/nodes/iris.radicle.network/rad:z4VYyJ9KuwMNkXGQnmKuGPGKw3inv/patches/1094c2ff677730fb19a5ef437ba3c1f97d4de235
+
 ## Development
 
 To start the app in development mode with hot reload:
