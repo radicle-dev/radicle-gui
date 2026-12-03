@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Package an existing Windows x64 Desktop build, its WebView2 loader and Heartwood.
+set -euo pipefail
+
+if [[ $# != 2 ]]; then
+    echo "Usage: scripts/package-windows <windows-release-dir> <heartwood-x64.msi>" >&2
+    exit 2
+fi
+desktop=$(cd "$(dirname "$0")/.." && pwd)
+release=$(cd "$1" && pwd)
+msi=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+version=$(jq -er '.version' "$desktop/crates/radicle-tauri/tauri.conf.json")
+out="$desktop/releases/$version"
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+verify() { printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c -; }
+# The MSI's ProductCode is also used for installed-version detection in NSIS.
+verify 76a4ebaeaaf0e9db1ede1f1ac6a7487dcf8a0437db2539ec23ec7e07ca054da0 "$msi"
+for binary in radicle-tauri.exe WebView2Loader.dll; do
+    [[ -s "$release/$binary" ]] || { echo "Missing $release/$binary" >&2; exit 1; }
+done
+
+# An existing cache can supply the exact vendor redistributables for offline builds.
+payloads=${WINDOWS_PAYLOAD_DIR:-$work}
+payloads=$(cd "$payloads" && pwd)
+payload() {
+    local name=$1 hash=$2 url=$3
+    if [[ -z "${WINDOWS_PAYLOAD_DIR:-}" ]]; then
+        curl --fail --location --silent --show-error --retry 2 "$url" -o "$payloads/$name"
+    fi
+    verify "$hash" "$payloads/$name"
+}
+payload GitSetup.exe 4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f \
+    https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe
+payload WebView2Setup.exe 45769d66809a9652050f8a91ab5329881b65cc4123fe7c733841deefbef91bf6 \
+    https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/58f85fae-b5f5-4443-9b8d-6d4cf627d6f6/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+
+name="Radicle-Desktop-$version-Windows-x64-Offline-Preview.exe"
+makensis -V2 "-DOUTPUT=$work/$name" "-DVERSION=$version" \
+    "-DMSI=$msi" "-DDESKTOP=$release/radicle-tauri.exe" "-DRUNTIME=$release" \
+    "-DGITSETUP=$payloads/GitSetup.exe" "-DWEBVIEW=$payloads/WebView2Setup.exe" \
+    "$desktop/packaging/windows/installer.nsi"
+mv "$work/$name" "$out/$name"
+shasum -a 256 "$out/$name"
