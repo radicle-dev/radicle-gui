@@ -3,6 +3,7 @@
 
   import { createQuery } from "@radicle-gui/ui/lib/query.svelte";
 
+  import { takeBranchStateRequest } from "@app/lib/branchStateRequest";
   import { branchState } from "@app/lib/cobQueries";
   import { queryClient } from "@app/lib/query";
 
@@ -19,14 +20,16 @@
 
   const { baseRoute, rid, branch }: Props = $props();
 
+  let hoverPopover: ReturnType<typeof HoverPopover> | undefined = $state();
+
   const query = createQuery(queryClient, () => branchState(rid, branch));
-  const state = $derived(query.current.data ?? undefined);
+  const branchStateData = $derived(query.current.data ?? undefined);
 
   const label = $derived.by(() => {
-    if (!state) {
+    if (!branchStateData) {
       return undefined;
     }
-    switch (state.agreement.status) {
+    switch (branchStateData.agreement.status) {
       case "forked":
         return { text: "Diverged", icon: "warning", warn: true } as const;
       case "pending":
@@ -34,9 +37,17 @@
       case "noQuorum":
         return { text: "Unknown", icon: "help", warn: false } as const;
       case "agreed":
-        return state.strayed.length > 0
+        return branchStateData.strayed.length > 0
           ? ({ text: "Diverged", icon: "warning", warn: false } as const)
           : undefined;
+    }
+  });
+
+  // Opens the popover once if a link to the branch asked for it, such as the
+  // Merge popover of a patch whose target the delegates don't agree on.
+  $effect(() => {
+    if (hoverPopover && takeBranchStateRequest(rid, branch)) {
+      hoverPopover.pin();
     }
   });
 </script>
@@ -69,17 +80,26 @@
   }
 </style>
 
-{#if state && label}
+{#if branchStateData && label}
   <span class="wrapper">
-    <HoverPopover nested placement="bottom-end" stylePadding="0.75rem">
+    <HoverPopover
+      bind:this={hoverPopover}
+      nested
+      placement="bottom-end"
+      stylePadding="0.75rem">
       {#snippet toggle()}
         <span class="badge" class:warn={label.warn}>
           <Icon name={label.icon} />
           {label.text}
         </span>
       {/snippet}
-      {#snippet popover()}
-        <BranchStateDetails {baseRoute} {branch} {state} />
+      {#snippet popover(close)}
+        <BranchStateDetails
+          {baseRoute}
+          {rid}
+          {branch}
+          state={branchStateData}
+          {close} />
       {/snippet}
     </HoverPopover>
   </span>

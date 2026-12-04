@@ -8,6 +8,7 @@ import type { Revision } from "@bindings/cob/patch/Revision";
 import type { ReleaseCounts } from "@bindings/cob/release/ReleaseCounts";
 import type { Thread } from "@bindings/cob/thread/Thread";
 import type { Identity } from "@bindings/identity/Identity";
+import type { AdoptState } from "@bindings/repo/AdoptState";
 import type { BranchState } from "@bindings/repo/BranchState";
 import type { RepoInfo } from "@bindings/repo/RepoInfo";
 import type { RepoSummary } from "@bindings/repo/RepoSummary";
@@ -69,6 +70,34 @@ export function branchState(
   return {
     queryKey: [...keys.code(rid), "branch", branch],
     queryFn: () => invoke<BranchState | null>("branch_state", { rid, branch }),
+  };
+}
+
+// What the user can do about a delegate's head of a canonical branch, and
+// with `withPatch` the patch that brought it there. It sits under the
+// branch's state, so the same ref updates refetch it.
+export function adoptState(
+  rid: string,
+  branch: string,
+  delegate: string,
+  withPatch: boolean,
+): QueryOptions<AdoptState> {
+  return {
+    queryKey: [
+      ...keys.code(rid),
+      "branch",
+      branch,
+      "adopt",
+      delegate,
+      withPatch ? "with-patch" : "without-patch",
+    ],
+    queryFn: () =>
+      invoke<AdoptState>("adopt_status", {
+        rid,
+        branch,
+        delegate,
+        withPatch,
+      }),
   };
 }
 

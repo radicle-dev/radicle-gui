@@ -8,14 +8,19 @@
   import * as router from "@app/lib/router";
   import { formatOid, pluralize, publicKeyFromDid } from "@app/lib/utils";
 
+  import BranchAdopt from "@app/components/BranchAdopt.svelte";
+
   interface Props {
     baseRoute: SourceBaseRoute;
+    rid: string;
     // A branch name without `refs/heads/`.
     branch: string;
     state: BranchState;
+    // Closes the popover the details are shown in.
+    close: () => void;
   }
 
-  const { baseRoute, branch, state }: Props = $props();
+  const { baseRoute, rid, branch, state, close }: Props = $props();
 
   const agreement = $derived(state.agreement);
 
@@ -207,11 +212,20 @@
     color: inherit;
     text-decoration: none;
   }
-  a.row:hover {
+  a.row:hover,
+  .row:has(> a.line:hover) {
     background-color: var(--color-surface-mid);
   }
   .row .line {
     flex: 1;
+  }
+  a.line {
+    align-self: stretch;
+    color: inherit;
+    text-decoration: none;
+  }
+  .row .line.who-only {
+    flex: 0 1 auto;
   }
   .line {
     display: flex;
@@ -296,15 +310,14 @@
     <div class="graph">
       {@render lanes(forkGraph)}
       {#each agreement.sides as side, i (side.tip)}
-        <a
-          class="row"
-          style:padding-left={indent(agreement.base ? i : 0)}
-          href={side.delegates[0]
-            ? router.routeToPath(routeTo(side.delegates[0]))
-            : undefined}
-          onclick={e => side.delegates[0] && navigate(e, side.delegates[0])}
-          title="Browse this side">
-          <span class="line">
+        <div class="row" style:padding-left={indent(agreement.base ? i : 0)}>
+          <a
+            class="line"
+            href={side.delegates[0]
+              ? router.routeToPath(routeTo(side.delegates[0]))
+              : undefined}
+            onclick={e => side.delegates[0] && navigate(e, side.delegates[0])}
+            title="Browse this side">
             {@render who(side.delegates)}
             {#if side.ahead !== undefined}
               <span class="count">
@@ -315,8 +328,16 @@
             <span class="txt-id">{formatOid(side.tip)}</span>
             <span class="summary">{side.summary}</span>
             {@render shown(side.tip)}
-          </span>
-        </a>
+          </a>
+          {#if side.delegates[0]}
+            <BranchAdopt
+              {rid}
+              {branch}
+              delegate={side.delegates[0]}
+              linkPatch={false}
+              {close} />
+          {/if}
+        </div>
       {/each}
       <div class="row" style:padding-left={indent(0)}>
         <span class="line">
@@ -334,20 +355,25 @@
     <div class="graph">
       {@render lanes(pendingGraph)}
       {#each agreement.ahead as ahead (ahead.delegate.did)}
-        <a
-          class="row"
-          style:padding-left={indent(0)}
-          href={router.routeToPath(routeTo(ahead.delegate))}
-          onclick={e => navigate(e, ahead.delegate)}
-          title="Browse this branch">
-          <span class="line">
+        <div class="row" style:padding-left={indent(0)}>
+          <a
+            class="line who-only"
+            href={router.routeToPath(routeTo(ahead.delegate))}
+            onclick={e => navigate(e, ahead.delegate)}
+            title="Browse this branch">
             {@render who([ahead.delegate])}
             <span class="count">
               +{ahead.commits}
               {pluralize("commit", ahead.commits)}
             </span>
-          </span>
-        </a>
+          </a>
+          <BranchAdopt
+            {rid}
+            {branch}
+            delegate={ahead.delegate}
+            linkPatch
+            {close} />
+        </div>
       {/each}
       {#if agreement.quorum}
         <div class="row" style:padding-left={indent(0)}>

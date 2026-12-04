@@ -1,7 +1,7 @@
 import { keys } from "@radicle-gui/core/keys";
 import { describe, expect, test } from "vitest";
 
-import { branchState } from "@app/lib/cobQueries";
+import { adoptState, branchState } from "@app/lib/cobQueries";
 import { writtenKeys } from "@app/lib/writes";
 
 const rid = "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5";
@@ -67,6 +67,9 @@ describe("writtenKeys", () => {
     expect(covers(written, keys.repoInfo(rid))).toBe(true);
     expect(covers(written, keys.head(rid, undefined, "main"))).toBe(true);
     expect(covers(written, branchState(rid, "main").queryKey)).toBe(true);
+    expect(
+      covers(written, adoptState(rid, "main", delegate, true).queryKey),
+    ).toBe(true);
     expect(covers(written, keys.issues(rid))).toBe(false);
   });
 
