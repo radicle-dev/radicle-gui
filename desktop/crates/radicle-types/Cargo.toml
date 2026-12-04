@@ -16,9 +16,9 @@ infer = { version = "0.19.0" }
 mime-infer = { version = "3.0.0" }
 multibase = { version = "0.9.3" }
 radicle = { version = "0.25", features = ["tor", "i2p"] }
-radicle-artifact = { version = "0.23" }
-radicle-artifact-client = { version = "0.23" }
-radicle-artifact-core = { version = "0.23" }
+radicle-artifact = { version = "0.24" }
+radicle-artifact-client = { version = "0.24" }
+radicle-artifact-core = { version = "0.24" }
 radicle-board = { path = "../radicle-board", features = ["sqlite"] }
 radicle-job = { version = "0.6" }
 radicle-localtime = { version = "0.1.0", features = ["serde"] }

@@ -26,23 +26,19 @@ const FETCH_IDLE: Duration = Duration::from_secs(30);
 /// Resolve the locations recorded on a COB into the concrete list the node
 /// fetches from.
 ///
-/// Endpoint (`radiroh://`) URLs become iroh locations; a bare host falls back
-/// to the contributing DID's own endpoint. Stale pre-rename `iroh://`
-/// locations are dropped, and every other scheme is passed through as a URL.
+/// Endpoint (`radiroh://`) URLs become iroh locations. A bare `radiroh://`
+/// is dropped: it stood for the DID key, which no longer names a node. Stale
+/// pre-rename `iroh://` locations are dropped too, and every other scheme is
+/// passed through as a URL.
 fn resolve_fetch_locations(locations: &BTreeMap<Did, BTreeSet<Url>>) -> Vec<FetchLocation> {
     let mut seen_ids: HashSet<EndpointId> = HashSet::new();
     let mut seen_urls: HashSet<&Url> = HashSet::new();
     let mut resolved = Vec::new();
 
-    for (did, urls) in locations {
+    for urls in locations.values() {
         for url in urls {
             if EndpointId::is_endpoint_url(url) {
-                let id = match EndpointId::from_url(url) {
-                    Ok(Some(id)) => Some(id),
-                    Ok(None) => EndpointId::try_from(did).ok(),
-                    Err(_) => None,
-                };
-                if let Some(id) = id
+                if let Ok(id) = EndpointId::from_url(url)
                     && seen_ids.insert(id)
                 {
                     resolved.push(FetchLocation::Iroh(id));
@@ -153,6 +149,9 @@ pub trait ArtifactNode: ReleasesMut {
         let parsed = parse_cid(&cid)?;
         let kind = cid_utils::artifact_kind(&parsed)?;
         let release = *radicle::cob::ObjectId::from_str(&release_id)?;
+        // Asked first, so a node that cannot report its endpoint seeds nothing
+        // that the COB would not announce.
+        let endpoint = self.own_endpoint()?;
 
         // `ImportMode::Copy` so the user can move or delete the source
         // afterwards without breaking what the node serves.
@@ -165,48 +164,52 @@ pub trait ArtifactNode: ReleasesMut {
             ImportMode::Copy,
         )?;
 
-        self.announce_own_location(rid, release_id, cid)
+        self.announce_location(rid, release_id, cid, &endpoint)
     }
 
-    /// The location URL this node announces on a COB.
-    fn own_location(&self) -> Result<Url, Error> {
-        let did = Did::from(self.profile().public_key);
-        Ok(EndpointId::try_from(&did)?.to_url())
+    /// The endpoint the running node serves on. Asking the node, rather than
+    /// reading its key file, also gives the right endpoint for a node that
+    /// predates the Endpoint Key and still serves on the DID key.
+    fn own_endpoint(&self) -> Result<EndpointId, Error> {
+        Ok(self.artifact_client().status()?.endpoint_id)
     }
 
-    /// Releases whose COB carries this node's location for `cid`.
-    fn releases_announcing_own_location(
+    /// The locations this node announced for `cid` that name `endpoint`, with
+    /// the release that carries each one.
+    fn own_locations(
         &self,
         rid: RepoId,
         cid: &Cid,
-    ) -> Result<Vec<ReleaseId>, Error> {
+        endpoint: &EndpointId,
+    ) -> Result<Vec<(ReleaseId, Url)>, Error> {
         let profile = self.profile();
         let repo = profile.storage.repository(rid)?;
         let store = ArtifactStore::open_cached(&repo, cache_db_path(profile.cobs()))?;
         let did = Did::from(profile.public_key);
-        let url = self.own_location()?;
 
         Ok(store
             .locations_for(cid)?
             .into_iter()
-            .filter(|(_, d, u)| *d == did && *u == url)
-            .map(|(release, _, _)| release)
+            .filter(|(_, d, url)| *d == did && endpoint.matches_url(url))
+            .map(|(release, _, url)| (release, url))
             .collect())
     }
 
-    /// Announce this node's location for `cid` on a release, unless the
+    /// Announce `endpoint` as a location for `cid` on a release, unless the
     /// release already carries it. Returns the announced URL.
-    fn announce_own_location(
+    fn announce_location(
         &self,
         rid: RepoId,
         release_id: String,
         cid: String,
+        endpoint: &EndpointId,
     ) -> Result<String, Error> {
-        let url = self.own_location()?.to_string();
+        let url = endpoint.to_url().to_string();
         let release = ReleaseId::from_str(&release_id)?;
         if !self
-            .releases_announcing_own_location(rid, &parse_cid(&cid)?)?
-            .contains(&release)
+            .own_locations(rid, &parse_cid(&cid)?, endpoint)?
+            .iter()
+            .any(|(id, _)| *id == release)
         {
             self.add_location(rid, release_id, cid, url.clone())?;
         }
@@ -218,17 +221,17 @@ pub trait ArtifactNode: ReleasesMut {
     /// `None`, and withdraw the location this node announced on those
     /// releases.
     ///
-    /// The node is unseeded first, so a node that is down or refuses leaves
-    /// the COB untouched. Only releases that carry our location get a
-    /// removal, so a retry does not push the same op again.
+    /// The node is asked for its endpoint and unseeded first, so a node that
+    /// is down or refuses leaves the COB untouched. Only releases that carry
+    /// our location get a removal, so a retry does not push the same op again.
     fn unseed_from(&self, rid: RepoId, release: Option<ReleaseId>, cid: &Cid) -> Result<(), Error> {
+        let endpoint = self.own_endpoint()?;
         self.artifact_client()
             .unseed(rid, release.map(|id| id.oid()), *cid)?;
 
-        let url = self.own_location()?.to_string();
-        for id in self.releases_announcing_own_location(rid, cid)? {
+        for (id, url) in self.own_locations(rid, cid, &endpoint)? {
             if release.is_none_or(|r| r == id) {
-                self.remove_location(rid, id.to_string(), cid.to_string(), url.clone())?;
+                self.remove_location(rid, id.to_string(), cid.to_string(), url.to_string())?;
             }
         }
 
@@ -321,6 +324,9 @@ pub trait ArtifactNode: ReleasesMut {
             .then(|| radicle::cob::ObjectId::from_str(&release_id))
             .transpose()?
             .map(|id| *id);
+        // Asked first, so a node that cannot report its endpoint does not
+        // fetch bytes that the COB would not announce.
+        let endpoint = seed.then(|| self.own_endpoint()).transpose()?;
 
         let locations = resolve_fetch_locations(&self.artifact_locations(rid, &parsed)?);
         let client = self.artifact_client();
@@ -352,8 +358,8 @@ pub trait ArtifactNode: ReleasesMut {
             }
         }
 
-        if seed {
-            self.announce_own_location(rid, release_id, cid)?;
+        if let Some(endpoint) = endpoint {
+            self.announce_location(rid, release_id, cid, &endpoint)?;
         }
 
         Ok(())
@@ -371,11 +377,12 @@ mod test {
     use radicle::storage::ReadStorage;
     use radicle_artifact::{Cid, ReleaseId};
     use radicle_artifact_core::cid::compute_blob_cid;
-    use radicle_artifact_core::keys::EndpointId;
+    use radicle_artifact_core::keys::{self, EndpointId};
     use radicle_artifact_core::protocol::{FetchLocation, SeededEntry};
     use url::Url;
 
-    use super::{ArtifactNode, resolve_fetch_locations, seeded_in_release};
+    use super::{ArtifactNode, parse_cid, resolve_fetch_locations, seeded_in_release};
+    use crate::traits::release_mut::ReleasesMut;
     use crate::traits::release_mut::test::{read_release, release_with_artifact};
 
     fn cid(content: &str) -> Cid {
@@ -431,6 +438,14 @@ mod test {
         Did::from(*SigningKey::from_seed(Seed::new([seed; 32])).public_key())
     }
 
+    /// A fresh Endpoint Key, created the way the node creates its own.
+    fn endpoint() -> EndpointId {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = keys::endpoint_key_path(tmp.path());
+        keys::load_or_create_endpoint_key(&path).unwrap();
+        keys::read_endpoint_id(&path).unwrap()
+    }
+
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
     }
@@ -438,24 +453,20 @@ mod test {
     #[test]
     fn resolve_fetch_locations_maps_each_scheme() {
         let (alice, bob, carol) = (did(0xaa), did(0xbb), did(0xcc));
-        let id = |did: &Did| EndpointId::try_from(did).unwrap().to_string();
+        let (alice_node, bob_node) = (endpoint(), endpoint());
         let web = url("https://example.com/build.tar");
 
         let locations = BTreeMap::from([
             (
                 alice,
-                BTreeSet::from([url("radiroh://"), url("iroh://legacy"), web.clone()]),
+                BTreeSet::from([alice_node.to_url(), url("iroh://legacy"), web.clone()]),
             ),
             (
                 bob,
                 // Bob announces Alice's node too, and the same web URL.
-                BTreeSet::from([
-                    EndpointId::try_from(&bob).unwrap().to_url(),
-                    EndpointId::try_from(&alice).unwrap().to_url(),
-                    web.clone(),
-                ]),
+                BTreeSet::from([bob_node.to_url(), alice_node.to_url(), web.clone()]),
             ),
-            // A bare endpoint URL stands for the contributor's own node.
+            // A bare endpoint URL names no node, so it is dropped.
             (carol, BTreeSet::from([url("radiroh://")])),
         ]);
 
@@ -469,7 +480,7 @@ mod test {
             }
         }
         ids.sort();
-        let mut expected = vec![id(&alice), id(&bob), id(&carol)];
+        let mut expected = vec![alice_node.to_string(), bob_node.to_string()];
         expected.sort();
 
         assert_eq!(ids, expected);
@@ -493,6 +504,7 @@ mod test {
     fn own_location_is_announced_once() {
         let tmp = tempfile::tempdir().unwrap();
         let (state, rid, id, cid) = release_with_artifact(tmp.path());
+        let node = endpoint();
 
         let head = || {
             let repo = state.profile.storage.repository(rid).unwrap();
@@ -505,19 +517,40 @@ mod test {
         };
 
         let url = state
-            .announce_own_location(rid, id.clone(), cid.clone())
+            .announce_location(rid, id.clone(), cid.clone(), &node)
             .unwrap();
         let announced = head();
         state
-            .announce_own_location(rid, id.clone(), cid.clone())
+            .announce_location(rid, id.clone(), cid.clone(), &node)
             .unwrap();
 
         assert_eq!(head(), announced);
-        assert_eq!(url, state.own_location().unwrap().to_string());
+        assert_eq!(url, node.to_url().to_string());
         let locations = &read_release(&state, rid, &id).unwrap().artifacts[0].locations;
         assert_eq!(
             locations.iter().map(|l| l.url.as_str()).collect::<Vec<_>>(),
             [url.as_str()]
+        );
+    }
+
+    #[test]
+    fn own_locations_skip_other_endpoints() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, rid, id, cid) = release_with_artifact(tmp.path());
+        let (node, stale) = (endpoint(), endpoint());
+        for url in [node.to_url(), stale.to_url()] {
+            state
+                .add_location(rid, id.clone(), cid.clone(), url.to_string())
+                .unwrap();
+        }
+
+        let own = state
+            .own_locations(rid, &parse_cid(&cid).unwrap(), &node)
+            .unwrap();
+
+        assert_eq!(
+            own.into_iter().map(|(_, url)| url).collect::<Vec<_>>(),
+            [node.to_url()]
         );
     }
 

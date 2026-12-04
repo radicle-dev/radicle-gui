@@ -192,17 +192,17 @@ impl ArtifactProgress {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test {
-    use radicle::crypto::{Seed, Signer, SigningKey};
-    use radicle::identity::Did;
-    use radicle_artifact_core::keys::EndpointId;
+    use radicle_artifact_core::keys;
     use radicle_artifact_core::protocol::FetchProgress;
 
     use super::ArtifactProgress;
 
     #[test]
     fn progress_flattens_each_phase() {
-        let did = Did::from(*SigningKey::from_seed(Seed::new([0xaa; 32])).public_key());
-        let endpoint_id = EndpointId::try_from(&did).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = keys::endpoint_key_path(tmp.path());
+        keys::load_or_create_endpoint_key(&path).unwrap();
+        let endpoint_id = keys::read_endpoint_id(&path).unwrap();
         let cases = [
             (FetchProgress::Connecting, ("connecting", None, None)),
             (

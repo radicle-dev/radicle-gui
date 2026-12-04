@@ -24,6 +24,8 @@ pub(crate) fn parse_cid(cid: &str) -> Result<Cid, Error> {
 
 /// Parse a location URL, rejecting ones peers could not fetch from, as
 /// `rad-artifact location add` does, so they are never signed into the COB.
+/// An endpoint URL is stored in its canonical form, so it compares equal to
+/// the one the node reports.
 fn parse_location(url: &str) -> Result<Url, Error> {
     let url = Url::parse(url.trim()).map_err(|err| Error::InvalidLocation(err.to_string()))?;
     if EndpointId::is_legacy_endpoint_url(&url) {
@@ -32,7 +34,9 @@ fn parse_location(url: &str) -> Result<Url, Error> {
         ));
     }
     if EndpointId::is_endpoint_url(&url) {
-        EndpointId::from_url(&url).map_err(|err| Error::InvalidLocation(err.to_string()))?;
+        return EndpointId::from_url(&url)
+            .map(|id| id.to_url())
+            .map_err(|err| Error::InvalidLocation(err.to_string()));
     }
 
     Ok(url)
@@ -450,6 +454,19 @@ pub(crate) mod test {
         };
         assert!(!directory(&file_cid));
         assert!(directory(&digest.cid));
+    }
+
+    #[test]
+    fn add_location_stores_the_canonical_endpoint_url() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, rid, id, cid) = release_with_artifact(tmp.path());
+        let url = "radiroh://25igmk4u75iqsbosfvep5sxoozazizgoxfnuqzsnl22pbddig5ra";
+
+        state
+            .add_location(rid, id.clone(), cid.clone(), format!("{url}/"))
+            .unwrap();
+
+        assert_eq!(locations(&state, rid, &id, &cid), [url]);
     }
 
     #[test]

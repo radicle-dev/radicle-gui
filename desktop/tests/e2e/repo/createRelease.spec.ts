@@ -237,6 +237,10 @@ test("a location added by someone else cannot be removed", async ({
   await expect(page.getByTitle("Remove location")).toBeHidden();
 });
 
+// A valid endpoint URL. A bare `radiroh://` names no node and is refused.
+const ENDPOINT_URL =
+  "radiroh://25igmk4u75iqsbosfvep5sxoozazizgoxfnuqzsnl22pbddig5ra";
+
 test("removing your node's location while seeding stops seeding", async ({
   page,
   peer,
@@ -246,11 +250,11 @@ test("removing your node's location while seeding stops seeding", async ({
   await expect(page).toHaveURL(new RegExp(`/repos/${rid}/releases/\\w+`));
   await page.getByRole("button", { name: /build\.tar/ }).click();
   await page.getByTitle("Add a URL others can download").click();
-  await page.getByPlaceholder("https://…").fill("radiroh://");
+  await page.getByPlaceholder("https://…").fill(ENDPOINT_URL);
   const added = page.waitForRequest(/\/add_artifact_location$/);
   await page.getByPlaceholder("https://…").press("Enter");
   const { cid, releaseId } = (await added).postDataJSON();
-  await expect(page.getByText("radiroh://")).toBeVisible();
+  await expect(page.getByText(ENDPOINT_URL)).toBeVisible();
 
   // The test peers run no artifact node, so it is made to report the
   // artifact as seeded and to accept the unseed.

@@ -6,3 +6,22 @@ lockfile-baseline = "floor"
 
 [registry]
 global-min-publish-age = "7 days"
+# Taken before the cooldown for the Endpoint Key split, which the
+# artifact node needs. radicle-artifact-core 0.24.0 requires iroh-base
+# 1.6. Remove iroh-base on 2026-12-09 and radicle-artifact-* on
+# 2026-12-14, once they are 7 days old.
+[[allow.exact]]
+crate = "iroh-base"
+version = "1.6.0"
+
+[[allow.exact]]
+crate = "radicle-artifact"
+version = "0.24.0"
+
+[[allow.exact]]
+crate = "radicle-artifact-client"
+version = "0.24.0"
+
+[[allow.exact]]
+crate = "radicle-artifact-core"
+version = "0.24.0"
