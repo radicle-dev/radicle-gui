@@ -13,6 +13,7 @@ use crate::domain::patch::models;
 use crate::error::Error;
 use crate::merge;
 use crate::merge::{MergeState, MergeStatus};
+use crate::rebase;
 use crate::traits::Profile;
 
 pub trait Patches: Profile {
@@ -55,14 +56,17 @@ pub trait Patches: Profile {
 
     /// What the local key can do to merge `revision` of the patch `id`, or
     /// its newest revision without one. The newest revision is the last in
-    /// the patch's timeline, whoever wrote it. Writes no reference and no
-    /// object.
+    /// the patch's timeline, whoever wrote it. A revision that is not based
+    /// on the tip of the target branch is `NeedsRebase`; with `rebase` set, a
+    /// dry run of the rebase tells whether the app can rebase it, which costs
+    /// a cherry-pick per commit. Writes no reference and no object.
     /// `PatchNotFound`, `RevisionNotFound`.
     fn patch_merge_status(
         &self,
         rid: identity::RepoId,
         id: git::Oid,
         revision: Option<RevisionId>,
+        rebase: bool,
     ) -> Result<MergeState, Error> {
         let profile = self.profile();
         let repo = profile.storage.repository(rid)?;
@@ -89,6 +93,7 @@ pub trait Patches: Profile {
             found,
             &profile.public_key,
             &profile.aliases(),
+            rebase,
         )?;
         let target = assessed.target.as_str();
 
@@ -425,7 +430,7 @@ pub trait PatchesMut: Profile {
             .revision(&revision)
             .ok_or(merge::Error::RevisionNotFound(revision))?;
         let head = found.head();
-        let assessed = merge::assess(&repo, &doc, &patch, found, &me, &profile.aliases())?;
+        let assessed = merge::assess(&repo, &doc, &patch, found, &me, &profile.aliases(), false)?;
         let moves = match assessed.status {
             MergeStatus::FastForward { onto: tip, .. } if tip == onto => true,
             MergeStatus::AlreadyInBranch { onto: tip } if tip == onto => false,
@@ -491,6 +496,78 @@ pub trait PatchesMut: Profile {
         opts.announce_refs(&profile, rid);
 
         canonical
+    }
+
+    /// The new revision of the patch `cob_id` that holds the commits of
+    /// `revision`, picked onto the tip of the patch's target branch. The
+    /// local key's `refs/heads/patches/<cob_id>` points at its head, so that
+    /// peers can fetch the commits. `onto` is the tip that the caller saw.
+    /// `Stale` if the tip is another by now, or the status of the revision
+    /// is no longer `RebaseClean`, or the reference moved meanwhile; no
+    /// reference is written then. The reference goes back if the revision
+    /// could not be written to the patch, unless something else moved it
+    /// meanwhile. The new commits are not signed.
+    fn rebase_patch(
+        &self,
+        rid: identity::RepoId,
+        cob_id: git::Oid,
+        revision: RevisionId,
+        onto: git::Oid,
+        opts: cobs::CobOptions,
+    ) -> Result<RevisionId, Error> {
+        let profile = self.profile();
+        let repo = profile.storage.repository(rid)?;
+        let signer = profile.signer()?;
+        let me = profile.public_key;
+        let doc = repo.identity_doc()?;
+        let mut patches = profile.patches_mut(&repo, &signer)?;
+        let id = PatchId::from(cob_id);
+        let patch = patches.get(&id)?.ok_or(merge::Error::PatchNotFound(id))?;
+        let found = patch
+            .revision(&revision)
+            .ok_or(merge::Error::RevisionNotFound(revision))?;
+        let head = found.head();
+        let assessed = merge::assess(&repo, &doc, &patch, found, &me, &profile.aliases(), true)?;
+        match assessed.status {
+            MergeStatus::RebaseClean { onto: tip, .. } if tip == onto => {}
+            _ => return Err(merge::Error::Stale.into()),
+        }
+        let rebase::Outcome::Clean { head: rebased, .. } =
+            rebase::rebase(&repo.backend, onto.into(), head.into())?
+        else {
+            return Err(merge::Error::Stale.into());
+        };
+
+        let name = git::refs::patch(&id).with_namespace((&me).into());
+        let before = branch::ref_at(&repo.backend, name.as_str())?;
+        let moved = merge::Moved::new(
+            &repo,
+            name.as_str(),
+            rebased,
+            before,
+            "desktop: rebase patch",
+        )?;
+
+        let written = merge::PatchRef::read(&repo, &me, &id)?;
+        let mut update = || -> Result<RevisionId, Error> {
+            let mut patch = patches.get_mut(&id)?;
+            Ok(patch.update(format!("Rebase onto {onto}"), onto, rebased)?)
+        };
+        let revision = match update() {
+            Ok(revision) => revision,
+            Err(e) => {
+                // A revision that was written needs the reference, so that
+                // peers can fetch its commits.
+                if written.unwritten(&repo) {
+                    moved.undo(&repo, &signer);
+                }
+                return Err(e);
+            }
+        };
+
+        opts.announce_refs(&profile, rid);
+
+        Ok(revision)
     }
 
     /// Remove a patch COB. Equivalent to `rad patch delete`.

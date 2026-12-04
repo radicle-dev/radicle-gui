@@ -14,5 +14,23 @@ export type MergeStatus =
      */
     onto: string;
   }
-  | { "status": "diverged"; onto: string }
+  | {
+    "status": "needsRebase";
+    /**
+     * The tip of the target branch.
+     */
+    onto: string;
+  }
+  | {
+    "status": "rebaseClean";
+    /**
+     * The tip of the target branch.
+     */
+    onto: string;
+    /**
+     * The number of commits the rebased revision would have.
+     */
+    commits: number;
+  }
+  | { "status": "overlaps"; paths: Array<string> }
   | { "status": "unsupported"; reason: Unsupported };

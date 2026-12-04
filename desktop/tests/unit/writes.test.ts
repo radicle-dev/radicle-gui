@@ -69,8 +69,21 @@ describe("writtenKeys", () => {
     },
   );
 
-  test("a merge without a repository names nothing", () => {
-    for (const command of ["merge_patch"]) {
+  test("a rebase affects its patch and the branches, and no other patch", () => {
+    const written = writtenKeys(
+      "rebase_patch",
+      { rid, cobId: id, revision: id, onto: id },
+      id,
+    );
+
+    expect(covers(written, keys.patch(rid, id))).toBe(true);
+    expect(covers(written, keys.patches(rid))).toBe(true);
+    expect(covers(written, branchState(rid, "main").queryKey)).toBe(true);
+    expect(covers(written, keys.patch(rid, otherId))).toBe(false);
+  });
+
+  test("a merge or a rebase without a repository names nothing", () => {
+    for (const command of ["merge_patch", "rebase_patch"]) {
       expect(writtenKeys(command, {}, null)).toEqual([]);
     }
   });

@@ -26,6 +26,7 @@ pub mod error;
 pub mod identity;
 pub mod merge;
 pub mod outbound;
+mod rebase;
 pub mod repo;
 pub mod source;
 pub mod test;

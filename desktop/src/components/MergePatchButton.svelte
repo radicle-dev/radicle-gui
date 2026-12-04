@@ -37,6 +37,7 @@
       rid,
       id: patchId,
       revision: requested,
+      rebase: true,
     });
     if (requested === revisionId) {
       mergeState = loaded;
@@ -107,6 +108,14 @@
     gap: 0.5rem;
   }
 </style>
+
+{#snippet rebaseCommands()}
+  <Command
+    command={`rad patch checkout ${formatOid(patchId)}`}
+    styleWidth="100%" />
+  <Command command={`git rebase rad/${target}`} styleWidth="100%" />
+  <Command command="git push --force" styleWidth="100%" />
+{/snippet}
 
 {#if status && status.status !== "notAllowed" && status.status !== "merged"}
   <Popover placement="bottom-end" bind:expanded>
@@ -181,22 +190,34 @@
               Show {target}
             </Button>
           </div>
-        {:else if status.status === "diverged"}
+        {:else if status.status === "rebaseClean" || status.status === "overlaps" || status.status === "needsRebase"}
           <span>
             Revision {revision} is not based on the tip of {target}. Rebase it
             in your working copy:
           </span>
-          <Command
-            command={`rad patch checkout ${formatOid(patchId)}`}
-            styleWidth="100%" />
-          <Command command={`git rebase rad/${target}`} styleWidth="100%" />
-          <Command command="git push --force" styleWidth="100%" />
+          {@render rebaseCommands()}
         {:else if status.reason === "archived"}
           <span>An archived patch cannot be merged. Reopen it first.</span>
-        {:else}
+        {:else if status.reason === "missingCommits"}
           <span>
             The commits of revision {revision} are not on this device yet.
           </span>
+        {:else if status.reason === "alreadyInTarget"}
+          <span>
+            {target} already has the changes of revision {revision}, but not its
+            commits, so there is nothing to merge.
+          </span>
+        {:else}
+          <span>
+            {#if status.reason === "mergeCommits"}
+              Revision {revision} is not based on the tip of {target} and has merge
+              commits.
+            {:else}
+              Revision {revision} shares no history with {target}.
+            {/if}
+            Rebase it in your working copy:
+          </span>
+          {@render rebaseCommands()}
         {/if}
       </div>
     {/snippet}

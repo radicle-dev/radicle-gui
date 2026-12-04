@@ -31,7 +31,7 @@ conflict resolution, which stays in the CLI. Tracking a checkout was rejected:
 the app would change working copies the user owns. Those fall behind after a
 merge, which is harmless, since git rejects a push from one unless forced.
 
-**Merge by fast-forward only.** The Merge button appears when the user's branch
+**Merge by fast-forward only.** The Merge button merges when the user's branch
 can fast-forward to the revision head, and the target's tip contains that head
 or is contained in it. With merge commits, two delegates under a threshold above
 one would record the same `commit` while their branches diverge: a merged patch
@@ -60,21 +60,21 @@ Whether a patch is merged, and by whom, is read from `Patch::state()` and
 current heartwood count merges against different thresholds.
 
 **Rebase only where every engine agrees.** The app offers a rebase only when,
-since the patch's base, the patch and the target branch change disjoint paths,
-and the target renames or deletes no file in a directory where the patch adds
-one. No content is merged, so libgit2 and `git rebase` produce the same trees.
-Before publishing, the app checks that each path changes from the tip to the new
-head as it did from the base to the old head. The commits are cherry-picked in
-memory and published as a new revision under the user's
-`refs/heads/patches/<id>`, which peers need in order to fetch it. Every other
-patch, including one with merge commits, is left to the CLI.
+since their common ancestor, the patch and the target branch change disjoint
+paths, none inside a path of the other, and neither removes a file from a
+directory below the root to which the other adds one, which Git may take as a
+renamed directory. No content is merged, so libgit2 and `git rebase` should
+produce the same trees. The app checks each new commit: it must change its
+parent in paths, modes and blobs as the original commit changed its own. The
+commits are cherry-picked in memory and published as a new revision under the
+user's `refs/heads/patches/<id>`, which peers need in order to fetch it. Every
+other patch, including one with merge commits, is left to the CLI.
 
 ## Consequences
 
 - Rebased commits are unsigned and lose the authors' signatures. Reviews stay on
   the earlier revision.
-- Patches that overlap the target's changes need the CLI.
-  `git merge-tree --write-tree` could cover them later, tied to the installed
-  git version.
+- Patches that overlap the target's changes need the CLI. Later,
+  `git merge-tree --write-tree` could cover them where the installed git has it.
 - The merge logic duplicates private code in `radicle-remote-helper` and can
   drift from it. It should eventually move into a heartwood library function.

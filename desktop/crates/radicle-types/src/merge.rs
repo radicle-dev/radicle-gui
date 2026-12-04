@@ -1,4 +1,6 @@
 //! Merging a patch revision into its target branch, without a working copy.
+//! A revision that is not based on the tip of the branch is rebased first,
+//! see [`crate::rebase`].
 
 use radicle::cob::patch::{self, Patch, PatchId, Revision, RevisionId};
 use radicle::crypto::PublicKey;
@@ -14,6 +16,7 @@ use ts_rs::TS;
 
 use crate::branch;
 use crate::branch::Agreement;
+use crate::rebase;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -92,13 +95,28 @@ pub enum MergeStatus {
         #[ts(as = "String")]
         onto: git::Oid,
     },
-    /// The revision and the target branch each have commits the other
-    /// lacks.
+    /// The revision is not based on the tip of the target branch. Whether
+    /// it can be rebased was not checked.
     #[serde(rename_all = "camelCase")]
-    Diverged {
+    NeedsRebase {
+        /// The tip of the target branch.
         #[ts(as = "String")]
         onto: git::Oid,
     },
+    /// The revision is not based on the tip of the target branch, and its
+    /// commits can be picked onto the tip without merging any content.
+    #[serde(rename_all = "camelCase")]
+    RebaseClean {
+        /// The tip of the target branch.
+        #[ts(as = "String")]
+        onto: git::Oid,
+        /// The number of commits the rebased revision would have.
+        commits: usize,
+    },
+    /// The revision is not based on the tip of the target branch, and both
+    /// changed `paths`, or paths that can affect each other.
+    #[serde(rename_all = "camelCase")]
+    Overlaps { paths: Vec<String> },
     #[serde(rename_all = "camelCase")]
     Unsupported { reason: Unsupported },
 }
@@ -113,6 +131,14 @@ pub enum Unsupported {
     Archived,
     /// The head of the revision is not in storage.
     MissingCommits,
+    /// The revision is not based on the tip of the target branch and has
+    /// merge commits.
+    MergeCommits,
+    /// The revision and the target branch have no commit in common.
+    Unrelated,
+    /// The target branch has the changes of the revision, and the local
+    /// key's branch cannot move to the revision's head by fast-forward.
+    AlreadyInTarget,
 }
 
 /// A merge status with what it was computed from.
@@ -134,7 +160,10 @@ impl Assessment {
     }
 }
 
-/// What `me` can do to merge `revision` of `patch`.
+/// What `me` can do to merge `revision` of `patch`. A revision that is not
+/// based on the tip of the target branch is `NeedsRebase` unless `rebase` is
+/// set, which runs the costlier [`rebase::dry_run`] to tell whether it can
+/// be rebased.
 pub(crate) fn assess(
     repo: &Repository,
     doc: &Doc,
@@ -142,6 +171,7 @@ pub(crate) fn assess(
     revision: &Revision,
     me: &PublicKey,
     aliases: &impl AliasStore,
+    rebase: bool,
 ) -> Result<Assessment, crate::error::Error> {
     let raw = &repo.backend;
     let target = patch
@@ -228,8 +258,29 @@ pub(crate) fn assess(
         };
         if on_line && forward {
             MergeStatus::FastForward { onto: tip.into() }
+        } else if on_line {
+            MergeStatus::Unsupported {
+                reason: Unsupported::AlreadyInTarget,
+            }
+        } else if !rebase {
+            MergeStatus::NeedsRebase { onto: tip.into() }
         } else {
-            MergeStatus::Diverged { onto: tip.into() }
+            match rebase::dry_run(repo, tip, head)? {
+                rebase::Outcome::Clean { commits, .. } => MergeStatus::RebaseClean {
+                    onto: tip.into(),
+                    commits,
+                },
+                rebase::Outcome::Overlaps { paths } => MergeStatus::Overlaps { paths },
+                rebase::Outcome::MergeCommits => MergeStatus::Unsupported {
+                    reason: Unsupported::MergeCommits,
+                },
+                rebase::Outcome::Unrelated => MergeStatus::Unsupported {
+                    reason: Unsupported::Unrelated,
+                },
+                rebase::Outcome::Empty => MergeStatus::Unsupported {
+                    reason: Unsupported::AlreadyInTarget,
+                },
+            }
         }
     };
 

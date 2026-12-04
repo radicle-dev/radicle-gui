@@ -14,7 +14,7 @@ use crate::traits::patch::{Patches as _, PatchesMut as _};
 fn state(fixture: &Fixture, patch: PatchId) -> MergeState {
     fixture
         .state
-        .patch_merge_status(fixture.rid, *patch, None)
+        .patch_merge_status(fixture.rid, *patch, None, false)
         .unwrap()
 }
 
@@ -145,7 +145,7 @@ fn merge_of_a_revision_in_the_branch_moves_nothing() {
     for revision in [first, second] {
         let state = fixture
             .state
-            .patch_merge_status(fixture.rid, *patch, Some(revision))
+            .patch_merge_status(fixture.rid, *patch, Some(revision), false)
             .unwrap();
         assert_eq!(state.revision, revision);
         assert_eq!(
@@ -380,12 +380,12 @@ fn unknown_patches_and_revisions_have_error_codes() {
 
     let error = fixture
         .state
-        .patch_merge_status(fixture.rid, *unknown, None)
+        .patch_merge_status(fixture.rid, *unknown, None, false)
         .unwrap_err();
     assert_eq!(error.code(), "MergeError.PatchNotFound");
     let error = fixture
         .state
-        .patch_merge_status(fixture.rid, *patch, Some(other))
+        .patch_merge_status(fixture.rid, *patch, Some(other), false)
         .unwrap_err();
     assert_eq!(error.code(), "MergeError.RevisionNotFound");
     let error = merge(&fixture, unknown, revision, fixture.root).unwrap_err();
@@ -393,6 +393,25 @@ fn unknown_patches_and_revisions_have_error_codes() {
     let error = merge(&fixture, patch, other, fixture.root).unwrap_err();
     assert_eq!(error.code(), "MergeError.RevisionNotFound");
     assert_eq!(fixture.head(ME), Some(fixture.root));
+}
+
+#[test]
+fn a_revision_in_the_target_that_the_branch_cannot_move_to_is_unsupported() {
+    let fixture = Fixture::new(&[BOB, EVE], 2);
+    let head = fixture.child(fixture.root, "change");
+    let mine = fixture.child(fixture.root, "mine");
+    let tip = fixture.commit(&[mine, head], &[("change", Some("change"))], "merge");
+    fixture.set_head(ME, mine);
+    fixture.set_head(BOB, tip);
+    fixture.set_head(EVE, tip);
+    let (patch, _) = fixture.patch(BOB, "Change", fixture.root, head);
+
+    assert_eq!(
+        status(&fixture, patch),
+        MergeStatus::Unsupported {
+            reason: Unsupported::AlreadyInTarget
+        }
+    );
 }
 
 #[test]

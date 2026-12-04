@@ -151,6 +151,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/delete_patch", post(delete_patch_handler))
         .route("/patch_merge_status", post(patch_merge_status_handler))
         .route("/merge_patch", post(merge_patch_handler))
+        .route("/rebase_patch", post(rebase_patch_handler))
         .route(
             "/create_or_open_release",
             post(create_or_open_release_handler),
@@ -1783,13 +1784,19 @@ struct PatchMergeStatusBody {
     pub rid: identity::RepoId,
     pub id: git::Oid,
     pub revision: Option<radicle::cob::patch::RevisionId>,
+    pub rebase: bool,
 }
 
 async fn patch_merge_status_handler(
     Ctx(ctx): Ctx,
-    Json(PatchMergeStatusBody { rid, id, revision }): Json<PatchMergeStatusBody>,
+    Json(PatchMergeStatusBody {
+        rid,
+        id,
+        revision,
+        rebase,
+    }): Json<PatchMergeStatusBody>,
 ) -> impl IntoResponse {
-    let state = ctx.patch_merge_status(rid, id, revision)?;
+    let state = ctx.patch_merge_status(rid, id, revision, rebase)?;
 
     Ok::<_, Error>(Json(state))
 }
@@ -1817,6 +1824,21 @@ async fn merge_patch_handler(
     ctx.merge_patch(rid, cob_id, revision, onto, opts)?;
 
     Ok::<_, Error>(Json(()))
+}
+
+async fn rebase_patch_handler(
+    Ctx(ctx): Ctx,
+    Json(MergePatchBody {
+        rid,
+        cob_id,
+        revision,
+        onto,
+        opts,
+    }): Json<MergePatchBody>,
+) -> impl IntoResponse {
+    let revision = ctx.rebase_patch(rid, cob_id, revision, onto, opts)?;
+
+    Ok::<_, Error>(Json(revision))
 }
 
 #[derive(Serialize, Deserialize)]

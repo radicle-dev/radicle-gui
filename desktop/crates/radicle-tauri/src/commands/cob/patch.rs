@@ -58,8 +58,12 @@ pub async fn patch_merge_status(
     rid: identity::RepoId,
     id: git::Oid,
     revision: Option<RevisionId>,
+    rebase: bool,
 ) -> Result<types::merge::MergeState, Error> {
-    blocking(ctx, move |ctx| ctx.patch_merge_status(rid, id, revision)).await
+    blocking(ctx, move |ctx| {
+        ctx.patch_merge_status(rid, id, revision, rebase)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -73,6 +77,21 @@ pub async fn merge_patch(
 ) -> Result<(), Error> {
     blocking(ctx, move |ctx| {
         ctx.merge_patch(rid, cob_id, revision, onto, opts)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn rebase_patch(
+    ctx: tauri::State<'_, AppState>,
+    rid: identity::RepoId,
+    cob_id: git::Oid,
+    revision: RevisionId,
+    onto: git::Oid,
+    opts: cobs::CobOptions,
+) -> Result<RevisionId, Error> {
+    blocking(ctx, move |ctx| {
+        ctx.rebase_patch(rid, cob_id, revision, onto, opts)
     })
     .await
 }

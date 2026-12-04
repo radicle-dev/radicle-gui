@@ -107,6 +107,7 @@ pub fn run() {
             cob::patch::patch_by_id,
             cob::patch::patch_merge_status,
             cob::patch::create_patch_review,
+            cob::patch::rebase_patch,
             cob::patch::rebuild_patch_cache,
             cob::patch::revisions_by_patch,
             cob::release::list_releases,

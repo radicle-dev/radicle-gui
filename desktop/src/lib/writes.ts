@@ -48,6 +48,7 @@ export const mappedWrites = [
   "edit_patch",
   "delete_patch",
   "merge_patch",
+  "rebase_patch",
   "create_patch_comment",
   "create_patch_review",
   "rebuild_issue_cache",
@@ -97,6 +98,11 @@ export function writtenKeys(
             keys.repoInfo(rid),
             keys.code(rid),
           ]
+        : [];
+    // A rebase adds a revision, and moves the user's branch for the patch.
+    case "rebase_patch":
+      return typeof rid === "string"
+        ? [...cob(PATCH, cobId), keys.code(rid)]
         : [];
     case "create_patch_comment":
       return cob(PATCH, created?.id);

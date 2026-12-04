@@ -3,4 +3,9 @@
 /**
  * Why the app cannot merge a revision.
  */
-export type Unsupported = "archived" | "missingCommits";
+export type Unsupported =
+  | "archived"
+  | "missingCommits"
+  | "mergeCommits"
+  | "unrelated"
+  | "alreadyInTarget";
