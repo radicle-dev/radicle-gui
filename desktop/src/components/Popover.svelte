@@ -1,10 +1,10 @@
 <script lang="ts" module>
-  let focused = $state<
-    { id: string; floatingEl: HTMLElement | undefined } | undefined
-  >(undefined);
+  // The ids of the open popovers, outermost first. A popover opened from
+  // inside another one keeps that one open; any other closes them all.
+  let focused = $state<string[]>([]);
 
   export function closeFocused() {
-    focused = undefined;
+    focused = [];
   }
 </script>
 
@@ -53,26 +53,41 @@
   let floatingEl: HTMLDivElement | undefined = $state();
 
   function clickOutside(ev: MouseEvent | TouchEvent) {
-    if (focused?.id === id) {
-      const path = ev.composedPath();
-      const insideContainer = containerEl && path.includes(containerEl);
-      const insideFloating = floatingEl && path.includes(floatingEl);
-      if (!insideContainer && !insideFloating) {
-        closeFocused();
-      }
+    const index = focused.indexOf(id);
+    if (index === -1) {
+      return;
+    }
+    const path = ev.composedPath();
+    const insideContainer = containerEl && path.includes(containerEl);
+    const insideFloating = floatingEl && path.includes(floatingEl);
+    // A click in a popover opened from this one is a click in this one.
+    const insideNested = focused
+      .slice(index + 1)
+      .some(nested =>
+        path.some(
+          el =>
+            el instanceof HTMLElement && el.dataset.popoverFloating === nested,
+        ),
+      );
+    if (!insideContainer && !insideFloating && !insideNested) {
+      focused = focused.slice(0, index);
     }
   }
 
   function toggleFn() {
-    if (focused?.id === id) {
-      closeFocused();
-    } else {
-      focused = { id, floatingEl: undefined };
+    const index = focused.indexOf(id);
+    if (index !== -1) {
+      focused = focused.slice(0, index);
+      return;
     }
+    const parent = containerEl?.closest<HTMLElement>("[data-popover-floating]")
+      ?.dataset.popoverFloating;
+    const parentIndex = parent ? focused.indexOf(parent) : -1;
+    focused = [...focused.slice(0, parentIndex + 1), id];
   }
 
   $effect(() => {
-    expanded = focused?.id === id;
+    expanded = focused.includes(id);
   });
 
   $effect(() => {
@@ -123,6 +138,7 @@
     <div
       use:portal
       bind:this={floatingEl}
+      data-popover-floating={id}
       class="popover"
       style:padding={popoverPadding}
       style:z-index={styleZIndex}>
