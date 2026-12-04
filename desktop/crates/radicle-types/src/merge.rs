@@ -56,6 +56,10 @@ pub struct MergeState {
     pub revision: RevisionId,
     /// The branch the patch targets, without `refs/heads/`.
     pub target: String,
+    /// The patch is merged, and neither the canonical branch nor the local
+    /// key's branch contains the merged commit: a merge adds the key's own to
+    /// those the patch has.
+    pub cosign: bool,
     /// The merges that count towards the target branch; `None` if no rule
     /// matches it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,7 +135,9 @@ pub enum MergeStatus {
     /// The delegates of the target branch are forked or lack a quorum, or
     /// the local key's branch has strayed from theirs.
     TargetNotAgreed { reason: NotAgreed },
-    /// The patch is merged.
+    /// The patch is merged, and the canonical branch or the local key's
+    /// branch contains the merged commit, or the key's branch cannot move to
+    /// it.
     #[serde(rename_all = "camelCase")]
     Merged {
         #[ts(as = "String")]
@@ -227,6 +233,8 @@ pub(crate) struct Assessment {
     pub(crate) mine: Option<git::raw::Oid>,
     /// The commit that a quorum of the delegates has.
     pub(crate) quorum: Option<git::raw::Oid>,
+    /// See [`MergeState::cosign`].
+    pub(crate) cosign: bool,
 }
 
 impl Assessment {
@@ -261,6 +269,7 @@ pub(crate) fn assess(
             target: target.clone(),
             mine: None,
             quorum: None,
+            cosign: false,
         })
     };
 
@@ -275,11 +284,36 @@ pub(crate) fn assess(
     }
     let contains = |descendant, ancestor| branch::contains(raw, descendant, ancestor);
     let mine = branch::commit_at(raw, target.with_namespace(me.into()).as_str())?;
-    if let patch::State::Merged { revision, .. } = patch.state() {
-        return settle(MergeStatus::Merged {
-            revision: *revision,
-        });
-    }
+    // Radicle 0.25.1 counts merges against the threshold of the identity,
+    // which can be lower than that of the rule. Until the canonical branch
+    // contains the merged commit, a delegate whose branch lacks it can still
+    // move to it and record a merge of their own.
+    let merged = match patch.state() {
+        patch::State::Merged {
+            revision: merged,
+            commit,
+        } => {
+            let commit = git::raw::Oid::from(*commit);
+            let present = match raw.find_commit(commit) {
+                Ok(_) => true,
+                Err(e) if e.code() == git::raw::ErrorCode::NotFound => false,
+                Err(e) => return Err(e.into()),
+            };
+            let in_branch = |branch: Option<git::raw::Oid>| match branch {
+                Some(branch) if present => contains(branch, commit),
+                _ => Ok(false),
+            };
+            if !present
+                || *merged != revision.id()
+                || in_branch(mine)?
+                || in_branch(branch::commit_at(raw, target.as_str())?)?
+            {
+                return settle(MergeStatus::Merged { revision: *merged });
+            }
+            Some(*merged)
+        }
+        _ => None,
+    };
     // A later merge replaces an earlier one of the same key, so a key that
     // merged another revision can merge this one instead, e.g. to add up
     // with the merges of the other delegates.
@@ -384,7 +418,18 @@ pub(crate) fn assess(
         }
     };
 
+    // A merged patch is not rebased.
+    let status = match (merged, status) {
+        (
+            Some(_),
+            status @ (MergeStatus::FastForward { .. } | MergeStatus::TargetNotAgreed { .. }),
+        )
+        | (None, status) => status,
+        (Some(revision), _) => MergeStatus::Merged { revision },
+    };
+
     Ok(Assessment {
+        cosign: merged.is_some() && matches!(status, MergeStatus::FastForward { .. }),
         status,
         target,
         mine,

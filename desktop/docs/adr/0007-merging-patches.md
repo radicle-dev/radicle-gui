@@ -55,9 +55,9 @@ used: it returns the patch author's newest revision and hides a delegate's.
    points where it was read. No quorum is expected for a threshold above one.
 5. Announce the refs.
 
-Whether a patch is merged, and by whom, is read from `Patch::state()` and
-`Patch::merges()`, never counted by the app. Published heartwood 0.25.1 and
-current heartwood count merges against different thresholds.
+Whether a patch is merged comes from `Patch::state()` and `Patch::merges()`; the
+app counts merges only to show how many are missing. A delegate can still merge
+until the canonical ref has the commit.
 
 **Rebase only where every engine agrees.** The app offers a rebase only when,
 since their common ancestor, the patch and the target branch change disjoint

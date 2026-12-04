@@ -12,6 +12,12 @@ export type MergeState = {
    */
   target: string;
   /**
+   * The patch is merged, and neither the canonical branch nor the local
+   * key's branch contains the merged commit: a merge adds the key's own to
+   * those the patch has.
+   */
+  cosign: boolean;
+  /**
    * The merges that count towards the target branch; `None` if no rule
    * matches it.
    */

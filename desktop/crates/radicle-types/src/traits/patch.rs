@@ -113,6 +113,7 @@ pub trait Patches: Profile {
                 .strip_prefix("refs/heads/")
                 .unwrap_or(target)
                 .to_owned(),
+            cosign: assessed.cosign,
             merges,
             status: assessed.status,
         })

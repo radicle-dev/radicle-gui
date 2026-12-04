@@ -433,6 +433,81 @@ fn a_revision_in_the_target_that_the_branch_cannot_move_to_is_unsupported() {
 }
 
 #[test]
+fn a_merged_patch_in_the_canonical_branch_is_merged_for_a_key_that_lacks_the_commit() {
+    let fixture = Fixture::new(&[BOB], 1);
+    let head = fixture.child(fixture.root, "change");
+    let (patch, revision) = fixture.patch(ME, "Change", fixture.root, head);
+    fixture.set_head(BOB, head);
+    fixture.merge_as(BOB, patch, revision, head);
+    fixture.set_canonical(head);
+    assert!(matches!(
+        fixture.get_patch(patch).state(),
+        State::Merged { .. }
+    ));
+
+    let state = state(&fixture, patch);
+    assert_eq!(state.status, MergeStatus::Merged { revision });
+    assert!(!state.cosign);
+    assert_eq!(fixture.head(ME), Some(fixture.root));
+    assert_eq!(merged_by(&fixture, patch), seeds(&[BOB]));
+}
+
+#[test]
+fn a_merge_below_the_threshold_of_the_rule_can_be_cosigned() {
+    let fixture = Fixture::with_rules(
+        &[BOB],
+        1,
+        Some(serde_json::json!({
+            "refs/heads/dev": { "allow": "delegates", "threshold": 2 },
+        })),
+    );
+    let repo = fixture.repo();
+    repo.backend
+        .reference("refs/heads/dev", fixture.root, true, "test")
+        .unwrap();
+    let head = fixture.child(fixture.root, "change");
+    let target = MergeTarget::Branch("refs/heads/dev".parse().unwrap());
+    let (patch, revision) = fixture.patch_for(ME, "Change", target, fixture.root, head);
+    fixture.set_branch(ME, "dev", fixture.root);
+    fixture.set_branch(BOB, "dev", head);
+    fixture.merge_as(BOB, patch, revision, head);
+    assert!(matches!(
+        fixture.get_patch(patch).state(),
+        State::Merged { .. }
+    ));
+
+    let before = state(&fixture, patch);
+    assert_eq!(before.target, "dev");
+    assert_eq!(before.status, fast_forward(head));
+    assert!(before.cosign);
+
+    merge(&fixture, patch, revision, head).unwrap();
+
+    assert_eq!(fixture.branch(ME, "dev"), Some(head));
+    assert_eq!(fixture.head(ME), Some(fixture.root));
+    assert_eq!(merged_by(&fixture, patch), seeds(&[ME, BOB]));
+    assert_eq!(
+        repo.backend.refname_to_id("refs/heads/dev").ok(),
+        Some(head)
+    );
+}
+
+#[test]
+fn a_patch_merged_at_another_revision_is_merged() {
+    let fixture = Fixture::new(&[BOB], 1);
+    let older = fixture.child(fixture.root, "older");
+    let newer = fixture.child(older, "newer");
+    let (patch, first) = fixture.patch(ME, "Change", fixture.root, older);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+    fixture.revise(ME, patch, fixture.root, newer);
+
+    let state = state(&fixture, patch);
+    assert_eq!(state.status, MergeStatus::Merged { revision: first });
+    assert!(!state.cosign);
+}
+
+#[test]
 fn the_state_lists_the_merges_of_the_allowed_delegates() {
     let fixture = Fixture::new(&[BOB, EVE], 2);
     for peer in [ME, BOB, EVE] {
