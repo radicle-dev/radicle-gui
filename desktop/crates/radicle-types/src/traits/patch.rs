@@ -15,7 +15,7 @@ use crate::cobs;
 use crate::domain::patch::models;
 use crate::error::Error;
 use crate::merge;
-use crate::merge::{MergeState, MergeStatus};
+use crate::merge::{MergeState, MergeStatus, NotAgreed};
 use crate::rebase;
 use crate::traits::Profile;
 
@@ -99,12 +99,32 @@ pub trait Patches: Profile {
             rebase,
         )?;
         let merges = merge::merges(
+            &repo,
             &doc,
             &patch,
             &assessed.target,
             &profile.public_key,
             &profile.aliases(),
         )?;
+        // The local key can merge this revision in place of another that
+        // it merged, by moving its branch to the head of this one.
+        let raw = &repo.backend;
+        let own = patch
+            .merges()
+            .find(|(actor, _)| **actor == profile.public_key)
+            .filter(|(_, merge)| merge.revision != revision)
+            .and_then(|(_, merge)| patch.revision(&merge.revision));
+        let mine = branch::commit_at(
+            raw,
+            assessed
+                .target
+                .with_namespace((&profile.public_key).into())
+                .as_str(),
+        )?;
+        let resettable = match (own, mine) {
+            (Some(own), Some(mine)) => merge::can_reset(raw, own, mine, found.head().into())?,
+            _ => false,
+        };
         let target = assessed.target.as_str();
 
         Ok(MergeState {
@@ -114,6 +134,7 @@ pub trait Patches: Profile {
                 .unwrap_or(target)
                 .to_owned(),
             cosign: assessed.cosign,
+            resettable,
             merges,
             status: assessed.status,
         })
@@ -634,6 +655,118 @@ pub trait PatchesMut: Profile {
         opts.announce_refs(&profile, rid);
 
         canonical
+    }
+
+    /// Merges `revision` in place of the local key's merge of another
+    /// revision: the local key's target branch moves to `expected_head`,
+    /// dropping the commits that it lacks, and the patch records the local
+    /// key's merge of `revision`. With a `delegate`, this adopts their merge
+    /// of `revision`, and `expected_head` is the head of theirs that the
+    /// caller saw; without one, it is the head of `revision`. `reset_from` is
+    /// the head of the local key's branch that the caller saw, which has to
+    /// be that of the revision it merged, so that the commits dropped stay in
+    /// the patch. `Stale` if the delegate didn't merge `revision`, the head
+    /// lacks it, either branch moved meanwhile, or the revision can't be
+    /// merged once the branch moved; nothing is written then. `NotOwnRevision` if
+    /// the local key has no merge, its branch is not at the head of the
+    /// revision it merged, or the delegate's head lacks that revision's base.
+    /// The branch stays moved if the merge was written.
+    #[allow(clippy::too_many_arguments)]
+    fn adopt_merge(
+        &self,
+        rid: identity::RepoId,
+        cob_id: git::Oid,
+        revision: RevisionId,
+        delegate: Option<PublicKey>,
+        expected_head: git::Oid,
+        reset_from: git::Oid,
+        opts: cobs::CobOptions,
+    ) -> Result<(), Error> {
+        let profile = self.profile();
+        let repo = profile.storage.repository(rid)?;
+        let me = profile.public_key;
+        let doc = repo.identity_doc()?;
+        let id = PatchId::from(cob_id);
+        let patch = profile
+            .patches(&repo)?
+            .get(&id)?
+            .ok_or(merge::Error::PatchNotFound(id))?;
+        let found = patch
+            .revision(&revision)
+            .ok_or(merge::Error::RevisionNotFound(revision))?;
+        let theirs = delegate.is_none_or(|delegate| {
+            patch
+                .merges()
+                .any(|(actor, merge)| *actor == delegate && merge.revision == revision)
+        });
+        // Without a delegate, the branch moves to the head of the revision.
+        let contains = match delegate {
+            Some(_) => branch::contains(&repo.backend, expected_head.into(), found.head().into())?,
+            None => expected_head == found.head(),
+        };
+        if !theirs || !contains {
+            return Err(merge::Error::Stale.into());
+        }
+        let raw = &repo.backend;
+        let own = patch
+            .merges()
+            .find(|(actor, _)| **actor == me)
+            .and_then(|(_, merge)| patch.revision(&merge.revision));
+        let resets = match own {
+            Some(own) => merge::can_reset(raw, own, reset_from.into(), expected_head.into())?,
+            None => false,
+        };
+        if !resets {
+            return Err(merge::Error::NotOwnRevision.into());
+        }
+        let aliases = profile.aliases();
+        let assessed = merge::assess(&repo, &doc, &patch, found, &me, &aliases, false)?;
+        // Moving the branch to a head that contains the revision makes these
+        // `AlreadyInBranch`; any other status stays as it is.
+        match assessed.status {
+            MergeStatus::AlreadyInBranch { .. }
+            | MergeStatus::NeedsRebase { .. }
+            | MergeStatus::TargetNotAgreed {
+                reason: NotAgreed::Forked | NotAgreed::Strayed,
+            } => {}
+            _ => return Err(merge::Error::Stale.into()),
+        }
+        let target = assessed.target;
+        if let Some(delegate) = delegate
+            && branch::commit_at(raw, target.with_namespace((&delegate).into()).as_str())?
+                != Some(expected_head.into())
+        {
+            return Err(merge::Error::Stale.into());
+        }
+        // The branch may move back, as well as sideways: the commits it drops
+        // are those of the revision the local key merged.
+        let signer = profile.signer()?;
+        let name = target.with_namespace((&me).into());
+        let moved = merge::Moved::new(
+            &repo,
+            name.as_str(),
+            expected_head.into(),
+            Some(reset_from.into()),
+            "desktop: adopt merge",
+        )?;
+        // Another delegate can still be on another side.
+        let onto = match merge::assess(&repo, &doc, &patch, found, &me, &aliases, false)?.status {
+            MergeStatus::AlreadyInBranch { onto } => onto,
+            _ => {
+                moved.undo(&repo, &signer);
+                return Err(merge::Error::Stale.into());
+            }
+        };
+        let written = merge::PatchRef::read(&repo, &me, &id)?;
+        if let Err(e) = self.merge_patch(rid, cob_id, revision, onto, opts) {
+            // A `Merge` that was written holds only while the branch
+            // contains its commit, so the branch stays then.
+            if written.unwritten(&repo) {
+                moved.undo(&repo, &signer);
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// The new revision of the patch `cob_id` that holds the commits of

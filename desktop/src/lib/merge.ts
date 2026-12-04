@@ -27,6 +27,8 @@ export function describeMergeError(e: unknown, stale: string): string {
     switch (e.code) {
       case "MergeError.Stale":
         return stale;
+      case "MergeError.NotOwnRevision":
+        return "Adopting would drop commits that aren't in the patch.";
     }
   }
   return e instanceof Error ? e.message : String(e);

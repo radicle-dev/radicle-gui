@@ -22,5 +22,10 @@ export type MergeState = {
    * matches it.
    */
   merges?: Merges;
+  /**
+   * Whether the local key's branch can move to the head of this revision
+   * in place of its merge of another revision, see [`can_reset`].
+   */
+  resettable: boolean;
   status: MergeStatus;
 };

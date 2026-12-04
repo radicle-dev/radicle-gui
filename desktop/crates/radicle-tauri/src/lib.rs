@@ -101,6 +101,7 @@ pub fn run() {
             cob::job::list_jobs,
             cob::patch::activity_by_patch,
             cob::patch::adopt_branch,
+            cob::patch::adopt_merge,
             cob::patch::adopt_status,
             cob::patch::delete_patch,
             cob::patch::edit_patch,

@@ -97,6 +97,32 @@ pub async fn adopt_branch(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn adopt_merge(
+    ctx: tauri::State<'_, AppState>,
+    rid: identity::RepoId,
+    cob_id: git::Oid,
+    revision: RevisionId,
+    delegate: Option<radicle::crypto::PublicKey>,
+    expected_head: git::Oid,
+    reset_from: git::Oid,
+    opts: cobs::CobOptions,
+) -> Result<(), Error> {
+    blocking(ctx, move |ctx| {
+        ctx.adopt_merge(
+            rid,
+            cob_id,
+            revision,
+            delegate,
+            expected_head,
+            reset_from,
+            opts,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn merge_patch(
     ctx: tauri::State<'_, AppState>,
     rid: identity::RepoId,

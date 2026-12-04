@@ -58,6 +58,17 @@ describe("writtenKeys", () => {
   test.each([
     ["merge_patch", { rid, cobId: id, revision: id, onto: id }],
     ["adopt_branch", { rid, branch: "main", delegate, expectedHead: id }],
+    [
+      "adopt_merge",
+      {
+        rid,
+        cobId: id,
+        revision: id,
+        delegate,
+        expectedHead: id,
+        resetFrom: otherId,
+      },
+    ],
   ])("%s affects every patch, the branches and the counts", (command, args) => {
     const written = writtenKeys(command, args, null);
 
@@ -87,7 +98,12 @@ describe("writtenKeys", () => {
   });
 
   test("a merge, an adoption or a rebase without a repository names nothing", () => {
-    for (const command of ["merge_patch", "adopt_branch", "rebase_patch"]) {
+    for (const command of [
+      "merge_patch",
+      "adopt_branch",
+      "adopt_merge",
+      "rebase_patch",
+    ]) {
       expect(writtenKeys(command, {}, null)).toEqual([]);
     }
   });

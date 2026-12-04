@@ -14,4 +14,13 @@ export type DelegateMerge = {
    * Whether it is the local key.
    */
   me: boolean;
+  /**
+   * The head of its target branch, if it has one.
+   */
+  head?: string;
+  /**
+   * Whether the local key's branch can move to `head` in place of its
+   * merge, see [`can_reset`].
+   */
+  resettable: boolean;
 };

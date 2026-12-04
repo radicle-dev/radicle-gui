@@ -49,6 +49,7 @@ export const mappedWrites = [
   "delete_patch",
   "merge_patch",
   "adopt_branch",
+  "adopt_merge",
   "rebase_patch",
   "create_patch_comment",
   "create_patch_review",
@@ -93,6 +94,7 @@ export function writtenKeys(
     // whose revision the move brought in. So does adopting a delegate's head.
     case "merge_patch":
     case "adopt_branch":
+    case "adopt_merge":
       return typeof rid === "string"
         ? [
             keys.patchDetails(rid),

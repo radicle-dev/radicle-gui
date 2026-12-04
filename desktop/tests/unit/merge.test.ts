@@ -25,6 +25,13 @@ describe("describeMergeError", () => {
     expect(describeMergeError(e, "main changed.")).toBe("main changed.");
   });
 
+  test("an adoption that would drop other commits says so", () => {
+    const e = new InvokeError("not own", "MergeError.NotOwnRevision");
+    expect(describeMergeError(e, "main changed.")).toBe(
+      "Adopting would drop commits that aren't in the patch.",
+    );
+  });
+
   test("other errors show their message", () => {
     expect(describeMergeError(new Error("boom"), "")).toBe("boom");
     expect(describeMergeError("text", "")).toBe("text");
@@ -33,7 +40,7 @@ describe("describeMergeError", () => {
 
 describe("mergedElsewhere", () => {
   function delegate(name: string, revision?: string, me = false) {
-    return { author: author(name), revision, me };
+    return { author: author(name), revision, me, resettable: false };
   }
 
   test("groups other delegates' merges of other revisions", () => {

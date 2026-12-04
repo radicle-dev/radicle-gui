@@ -32,6 +32,10 @@ pub enum Error {
     /// The patch did not keep the `Merge` action that was written to it.
     #[error("the merge of revision {0} was not recorded")]
     NotRecorded(RevisionId),
+    /// Adopting a merge would drop commits that are not those of the
+    /// revision the local key merged.
+    #[error("your branch has commits besides those of the revision you merged")]
+    NotOwnRevision,
 }
 
 impl Error {
@@ -42,6 +46,7 @@ impl Error {
             Self::RevisionNotFound(_) => "MergeError.RevisionNotFound",
             Self::Stale => "MergeError.Stale",
             Self::NotRecorded(_) => "MergeError.NotRecorded",
+            Self::NotOwnRevision => "MergeError.NotOwnRevision",
         }
     }
 }
@@ -65,6 +70,9 @@ pub struct MergeState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub merges: Option<Merges>,
+    /// Whether the local key's branch can move to the head of this revision
+    /// in place of its merge of another revision, see [`can_reset`].
+    pub resettable: bool,
     pub status: MergeStatus,
 }
 
@@ -93,10 +101,32 @@ pub struct DelegateMerge {
     pub revision: Option<RevisionId>,
     /// Whether it is the local key.
     pub me: bool,
+    /// The head of its target branch, if it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<String>", optional)]
+    pub head: Option<git::Oid>,
+    /// Whether the local key's branch can move to `head` in place of its
+    /// merge, see [`can_reset`].
+    pub resettable: bool,
+}
+
+/// Whether the local key's branch can move from `mine` to `theirs` dropping
+/// only commits of `own`, the revision the key merged, which stay in the
+/// patch: `mine` is the head of `own`, and `theirs` contains its base.
+pub(crate) fn can_reset(
+    raw: &git::raw::Repository,
+    own: &Revision,
+    mine: git::raw::Oid,
+    theirs: git::raw::Oid,
+) -> Result<bool, git::raw::Error> {
+    Ok(mine == git::raw::Oid::from(own.head())
+        && mine != theirs
+        && branch::contains(raw, theirs, own.base().into())?)
 }
 
 /// The merges of `patch` by the DIDs that the rule of `target` allows.
 pub(crate) fn merges(
+    repo: &Repository,
     doc: &Doc,
     patch: &Patch,
     target: &git::fmt::Qualified,
@@ -107,18 +137,38 @@ pub(crate) fn merges(
     let Some((_, rule)) = crefs.rules().matches(target).next() else {
         return Ok(None);
     };
+    let raw = &repo.backend;
+    let merged = |did: &Did| {
+        patch
+            .merges()
+            .find(|(actor, _)| Did::from(**actor) == *did)
+            .map(|(_, merge)| merge.revision)
+    };
+    let head =
+        |did: &Did| branch::commit_at(raw, target.with_namespace(did.as_key().into()).as_str());
+    let me = Did::from(*me);
+    let own = merged(&me).and_then(|revision| patch.revision(&revision));
+    let mine = head(&me)?;
     let delegates = rule
         .allowed()
         .iter()
-        .map(|did| DelegateMerge {
-            author: Author::new(did, aliases),
-            revision: patch
-                .merges()
-                .find(|(actor, _)| Did::from(**actor) == *did)
-                .map(|(_, merge)| merge.revision),
-            me: *did == Did::from(*me),
+        .map(|did| {
+            let head = head(did)?;
+            let resettable = match (own, mine, head) {
+                (Some(own), Some(mine), Some(theirs)) if *did != me => {
+                    can_reset(raw, own, mine, theirs)?
+                }
+                _ => false,
+            };
+            Ok::<_, git::raw::Error>(DelegateMerge {
+                author: Author::new(did, aliases),
+                revision: merged(did),
+                me: *did == me,
+                head: head.map(Into::into),
+                resettable,
+            })
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok(Some(Merges {
         threshold: usize::from(*rule.threshold()),
         delegates,

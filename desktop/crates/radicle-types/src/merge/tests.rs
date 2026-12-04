@@ -571,6 +571,192 @@ fn a_merge_of_another_revision_replaces_the_earlier_one() {
 }
 
 #[test]
+fn adopting_a_merge_resets_the_branch_to_the_other_delegate() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let newer = fixture.child(older, "newer");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    let second = fixture.revise(BOB, patch, fixture.root, newer);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+    merge(&fixture, patch, second, older).unwrap();
+    assert_eq!(fixture.head(ME), Some(newer));
+    let merges = state(&fixture, patch).merges.unwrap();
+    let resettable = merges
+        .delegates
+        .iter()
+        .map(|d| (*d.author.did(), d.resettable))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        resettable,
+        [(Did::from(key(ME)), false), (Did::from(key(BOB)), true)].into()
+    );
+
+    fixture
+        .state
+        .adopt_merge(
+            fixture.rid,
+            *patch,
+            first,
+            Some(key(BOB)),
+            older.into(),
+            newer.into(),
+            quiet(),
+        )
+        .unwrap();
+
+    assert_eq!(fixture.head(ME), Some(older));
+    assert_eq!(
+        fixture.get_patch(patch).state(),
+        &State::Merged {
+            revision: first,
+            commit: older.into(),
+        }
+    );
+    assert_eq!(fixture.canonical(), Some(older));
+}
+
+#[test]
+fn adopting_a_merge_keeps_commits_besides_the_merged_revision() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let newer = fixture.child(older, "newer");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    let second = fixture.revise(BOB, patch, fixture.root, newer);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+    merge(&fixture, patch, second, older).unwrap();
+    let other = fixture.child(newer, "other");
+    fixture.set_head(ME, other);
+
+    let result = fixture.state.adopt_merge(
+        fixture.rid,
+        *patch,
+        first,
+        Some(key(BOB)),
+        older.into(),
+        other.into(),
+        quiet(),
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::Merge(super::Error::NotOwnRevision))
+    ));
+    assert_eq!(fixture.head(ME), Some(other));
+}
+
+#[test]
+fn adopting_a_merge_moves_a_forked_branch_sideways() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let rebased = fixture.child(fixture.root, "rebased");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    let second = fixture.revise(BOB, patch, fixture.root, rebased);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+    fixture.set_head(ME, rebased);
+    fixture.merge_as(ME, patch, second, rebased);
+
+    fixture
+        .state
+        .adopt_merge(
+            fixture.rid,
+            *patch,
+            first,
+            Some(key(BOB)),
+            older.into(),
+            rebased.into(),
+            quiet(),
+        )
+        .unwrap();
+
+    assert_eq!(fixture.head(ME), Some(older));
+    assert!(matches!(
+        fixture.get_patch(patch).state(),
+        State::Merged { .. }
+    ));
+}
+
+#[test]
+fn adopting_a_merge_keeps_commits_that_are_not_in_the_patch() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let pushed = fixture.child(fixture.root, "pushed");
+    let newer = fixture.child(pushed, "newer");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    let second = fixture.revise(BOB, patch, pushed, newer);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+    fixture.set_head(ME, newer);
+    fixture.merge_as(ME, patch, second, newer);
+    let merges = state(&fixture, patch).merges.unwrap();
+    assert!(merges.delegates.iter().all(|d| !d.resettable));
+
+    let result = fixture.state.adopt_merge(
+        fixture.rid,
+        *patch,
+        first,
+        Some(key(BOB)),
+        older.into(),
+        newer.into(),
+        quiet(),
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::Merge(super::Error::NotOwnRevision))
+    ));
+    assert_eq!(fixture.head(ME), Some(newer));
+}
+
+#[test]
+fn adopting_a_merge_of_an_archived_patch_moves_no_branch() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let newer = fixture.child(older, "newer");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(ME, "Change", fixture.root, older);
+    let second = fixture.revise(ME, patch, fixture.root, newer);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+    merge(&fixture, patch, second, older).unwrap();
+    {
+        let repo = fixture.repo();
+        let me = signer(ME);
+        let mut patches = fixture.state.profile.patches_mut(&repo, &me).unwrap();
+        patches.get_mut(&patch).unwrap().archive().unwrap();
+    }
+
+    let result = fixture.state.adopt_merge(
+        fixture.rid,
+        *patch,
+        first,
+        Some(key(BOB)),
+        older.into(),
+        newer.into(),
+        quiet(),
+    );
+
+    assert!(matches!(result, Err(Error::Merge(super::Error::Stale))));
+    assert_eq!(fixture.head(ME), Some(newer));
+}
+
+#[test]
 fn an_undone_move_puts_the_branch_back() {
     let fixture = Fixture::new(&[], 1);
     let next = fixture.child(fixture.root, "next");
@@ -646,4 +832,166 @@ fn a_write_to_the_patch_moves_its_reference() {
     fixture.merge_as(ME, patch, revision, head);
 
     assert!(!written.unwritten(&repo));
+}
+
+/// Two delegates that merged different revisions: BOB `first` at `older`,
+/// the local key `second` at `newer`, which builds on `older`.
+fn split_merges(fixture: &Fixture) -> (PatchId, RevisionId, git::raw::Oid, git::raw::Oid) {
+    let older = fixture.child(fixture.root, "older");
+    let newer = fixture.child(older, "newer");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    let second = fixture.revise(BOB, patch, fixture.root, newer);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+    merge(fixture, patch, second, older).unwrap();
+
+    (patch, first, older, newer)
+}
+
+#[test]
+fn adopting_a_merge_that_the_delegate_did_not_make_is_stale() {
+    let fixture = Fixture::new(&[BOB, EVE], 2);
+    fixture.set_head(EVE, fixture.root);
+    let (patch, first, older, newer) = split_merges(&fixture);
+    fixture.set_head(EVE, older);
+
+    let result = fixture.state.adopt_merge(
+        fixture.rid,
+        *patch,
+        first,
+        Some(key(EVE)),
+        older.into(),
+        newer.into(),
+        quiet(),
+    );
+
+    assert!(matches!(result, Err(Error::Merge(super::Error::Stale))));
+    assert_eq!(fixture.head(ME), Some(newer));
+}
+
+#[test]
+fn adopting_a_merge_from_another_head_than_the_caller_saw_is_stale() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let (patch, first, older, newer) = split_merges(&fixture);
+    let later = fixture.child(older, "later");
+    fixture.set_head(BOB, later);
+
+    let result = fixture.state.adopt_merge(
+        fixture.rid,
+        *patch,
+        first,
+        Some(key(BOB)),
+        older.into(),
+        newer.into(),
+        quiet(),
+    );
+
+    assert!(matches!(result, Err(Error::Merge(super::Error::Stale))));
+    assert_eq!(fixture.head(ME), Some(newer));
+}
+
+#[test]
+fn adopting_a_merge_without_one_of_ones_own_drops_nothing() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    fixture.set_head(BOB, older);
+    fixture.merge_as(BOB, patch, first, older);
+
+    let result = fixture.state.adopt_merge(
+        fixture.rid,
+        *patch,
+        first,
+        Some(key(BOB)),
+        older.into(),
+        fixture.root.into(),
+        quiet(),
+    );
+
+    assert!(matches!(
+        result,
+        Err(Error::Merge(super::Error::NotOwnRevision))
+    ));
+    assert_eq!(fixture.head(ME), Some(fixture.root));
+}
+
+#[test]
+fn a_rebased_revision_can_be_merged_in_place_of_ones_own_merge() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let rebased = fixture.child(fixture.root, "rebased");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    merge(&fixture, patch, first, fixture.root).unwrap();
+    let second = fixture.revise(BOB, patch, fixture.root, rebased);
+    assert!(state(&fixture, patch).resettable);
+
+    fixture
+        .state
+        .adopt_merge(
+            fixture.rid,
+            *patch,
+            second,
+            None,
+            rebased.into(),
+            older.into(),
+            quiet(),
+        )
+        .unwrap();
+
+    assert_eq!(fixture.head(ME), Some(rebased));
+    let mine = fixture
+        .get_patch(patch)
+        .merges()
+        .find(|(actor, _)| **actor == key(ME))
+        .map(|(_, merge)| merge.revision);
+    assert_eq!(mine, Some(second));
+}
+
+#[test]
+fn merging_in_place_of_ones_own_merge_needs_the_head_of_the_revision() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let rebased = fixture.child(fixture.root, "rebased");
+    let above = fixture.child(rebased, "above");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    merge(&fixture, patch, first, fixture.root).unwrap();
+    let second = fixture.revise(BOB, patch, fixture.root, rebased);
+
+    let result = fixture.state.adopt_merge(
+        fixture.rid,
+        *patch,
+        second,
+        None,
+        above.into(),
+        older.into(),
+        quiet(),
+    );
+
+    assert!(matches!(result, Err(Error::Merge(super::Error::Stale))));
+    assert_eq!(fixture.head(ME), Some(older));
+}
+
+#[test]
+fn the_revision_one_merged_is_not_resettable() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    merge(&fixture, patch, first, fixture.root).unwrap();
+
+    assert!(!state(&fixture, patch).resettable);
 }

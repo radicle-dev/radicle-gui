@@ -153,6 +153,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/merge_patch", post(merge_patch_handler))
         .route("/adopt_status", post(adopt_status_handler))
         .route("/adopt_branch", post(adopt_branch_handler))
+        .route("/adopt_merge", post(adopt_merge_handler))
         .route("/rebase_patch", post(rebase_patch_handler))
         .route(
             "/create_or_open_release",
@@ -1875,6 +1876,43 @@ async fn adopt_branch_handler(
     }): Json<AdoptBranchBody>,
 ) -> impl IntoResponse {
     ctx.adopt_branch(rid, branch, delegate, expected_head, reset_from, opts)?;
+
+    Ok::<_, Error>(Json(()))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdoptMergeBody {
+    pub rid: identity::RepoId,
+    pub cob_id: git::Oid,
+    pub revision: radicle::cob::patch::RevisionId,
+    pub delegate: Option<radicle::crypto::PublicKey>,
+    pub expected_head: git::Oid,
+    pub reset_from: git::Oid,
+    pub opts: CobOptions,
+}
+
+async fn adopt_merge_handler(
+    Ctx(ctx): Ctx,
+    Json(AdoptMergeBody {
+        rid,
+        cob_id,
+        revision,
+        delegate,
+        expected_head,
+        reset_from,
+        opts,
+    }): Json<AdoptMergeBody>,
+) -> impl IntoResponse {
+    ctx.adopt_merge(
+        rid,
+        cob_id,
+        revision,
+        delegate,
+        expected_head,
+        reset_from,
+        opts,
+    )?;
 
     Ok::<_, Error>(Json(()))
 }
