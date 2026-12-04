@@ -238,28 +238,6 @@ impl Indexer {
         let kept_activity = kept_activity_docs.len();
         let total = repo_docs.len() + kept_activity;
         tracing::info!("indexing {total} repositories ({kept_activity} with an unchanged head)");
-        upsert_all(
-            "repositories",
-            &self.indexes.repos,
-            &repo_docs,
-            repo::Document::PRIMARY_KEY,
-        )
-        .await;
-        for chunk in kept_activity_docs.chunks(UPSERT_BATCH) {
-            if let Err(e) = self
-                .indexes
-                .repos
-                .update(chunk, repo::Document::PRIMARY_KEY)
-                .await
-            {
-                tracing::warn!(
-                    "indexing a batch of {} repositories failed: {e:#}; \
-                     skipping it (next rescan will reconcile)",
-                    chunk.len()
-                );
-            }
-        }
-
         let issue_ids: HashSet<String> = issue_docs.iter().map(|d| d.id.clone()).collect();
         let patch_ids: HashSet<String> = patch_docs.iter().map(|d| d.id.clone()).collect();
         let release_ids: HashSet<String> = release_docs.iter().map(|d| d.id.clone()).collect();
@@ -288,6 +266,27 @@ impl Indexer {
             release::Document::PRIMARY_KEY,
         )
         .await;
+        upsert_all(
+            "repositories",
+            &self.indexes.repos,
+            &repo_docs,
+            repo::Document::PRIMARY_KEY,
+        )
+        .await;
+        for chunk in kept_activity_docs.chunks(UPSERT_BATCH) {
+            if let Err(e) = self
+                .indexes
+                .repos
+                .update(chunk, repo::Document::PRIMARY_KEY)
+                .await
+            {
+                tracing::warn!(
+                    "indexing a batch of {} repositories failed: {e:#}; \
+                     skipping it (next rescan will reconcile)",
+                    chunk.len()
+                );
+            }
+        }
         upsert_all(
             "nodes",
             &self.indexes.nodes,
@@ -418,13 +417,6 @@ impl Indexer {
 
         match action {
             ReindexAction::Upsert { repo_doc, cob_docs } => {
-                self.indexes
-                    .repos
-                    .upsert(
-                        std::slice::from_ref(&*repo_doc),
-                        repo::Document::PRIMARY_KEY,
-                    )
-                    .await?;
                 for chunk in cob_docs.issues.chunks(UPSERT_BATCH) {
                     self.indexes
                         .issues
@@ -443,6 +435,13 @@ impl Indexer {
                         .upsert(chunk, release::Document::PRIMARY_KEY)
                         .await?;
                 }
+                self.indexes
+                    .repos
+                    .upsert(
+                        std::slice::from_ref(&*repo_doc),
+                        repo::Document::PRIMARY_KEY,
+                    )
+                    .await?;
                 self.seeded.insert(key).await;
             }
             ReindexAction::Delete => {
