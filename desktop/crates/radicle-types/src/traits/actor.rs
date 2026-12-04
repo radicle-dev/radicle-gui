@@ -304,10 +304,7 @@ pub trait Actor: Repo {
             }
         };
 
-        if opts.announce() {
-            let mut node = Node::new(radicle_profile.home().socket_from_env());
-            announce(&mut node, current.rid, public_key);
-        }
+        opts.announce_refs(&radicle_profile, current.rid);
 
         if decides_alone && !moved {
             return Err(actor::Error::Diverged.into());
@@ -853,10 +850,7 @@ fn publish_identity<A: Actor + ?Sized>(
     let radicle_profile = actor.profile();
     repo.set_identity_head()?;
     repo.sign_refs(&radicle_profile.signer()?)?;
-    if opts.announce() {
-        let mut node = Node::new(radicle_profile.home().socket_from_env());
-        announce(&mut node, repo.id, radicle_profile.public_key);
-    }
+    opts.announce_refs(&radicle_profile, repo.id);
     reread(actor, repo)
 }
 
@@ -1596,16 +1590,6 @@ fn checked_enrollment<A: Actor + ?Sized>(
         repo,
         history,
     })
-}
-
-/// Announce new refs; a node that is not running announces them when it
-/// starts.
-fn announce(node: &mut Node, rid: RepoId, public_key: PublicKey) {
-    if node.is_running()
-        && let Err(e) = node.announce_refs_for(rid, [public_key])
-    {
-        log::error!("Not able to announce changes: {e}");
-    }
 }
 
 #[cfg(test)]

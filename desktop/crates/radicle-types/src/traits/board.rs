@@ -5,7 +5,6 @@ use radicle::cob::{self, ObjectId, Op};
 use radicle::git::Oid;
 use radicle::identity::{Did, RepoId};
 use radicle::issue::cache::Issues as _;
-use radicle::node::{Handle, Node};
 use radicle::patch::cache::Patches as _;
 use radicle::storage::{ReadRepository, ReadStorage};
 use radicle_board::{
@@ -59,7 +58,7 @@ pub trait Boards: Profile {
         let mut boards =
             BoardStore::open_cached(&repo, WriteAs::new(&signer), cache_db_path(profile.cobs()))?;
         let (id, board) = boards.create(name)?;
-        announce(&profile, rid, &opts);
+        opts.announce_refs(&profile, rid);
 
         Ok(Board::new(id, &board, &aliases))
     }
@@ -133,7 +132,7 @@ pub trait Boards: Profile {
             current
         } else {
             let updated = boards.update(&profile.storage, &board, actions)?;
-            announce(&profile, rid, &opts);
+            opts.announce_refs(&profile, rid);
             updated
         };
         for (card, target, placement) in expected {
@@ -204,7 +203,7 @@ pub trait Boards: Profile {
             return Err(Error::Board("only delegates can rename a board"));
         }
         let updated = boards.rename(&board, name)?;
-        announce(&profile, rid, &opts);
+        opts.announce_refs(&profile, rid);
 
         Ok(Board::new(board, &updated, &aliases))
     }
@@ -241,7 +240,7 @@ pub trait Boards: Profile {
         if updated.columns() != columns.as_slice() {
             return Err(Error::Board("those columns weren't accepted"));
         }
-        announce(&profile, rid, &opts);
+        opts.announce_refs(&profile, rid);
 
         Ok(Board::new(board, &updated, &aliases))
     }
@@ -293,15 +292,6 @@ fn assignment<R: ReadRepository + cob::Store>(
         })
         .map(|op| op.id)
         .last()
-}
-
-fn announce(profile: &radicle::Profile, rid: RepoId, opts: &cobs::CobOptions) {
-    let mut node = Node::new(profile.home().socket_from_env());
-    if opts.announce()
-        && let Err(e) = node.announce_refs_for(rid, [profile.public_key])
-    {
-        log::error!("Not able to announce changes: {}", e)
-    }
 }
 
 #[cfg(test)]

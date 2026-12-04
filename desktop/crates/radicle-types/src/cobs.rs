@@ -146,6 +146,22 @@ impl CobOptions {
     pub fn announce(&self) -> bool {
         self.announce.unwrap_or(true)
     }
+
+    /// Announces the refs of the local key in `rid`, unless told not to. A
+    /// node that is not running announces them when it starts.
+    pub(crate) fn announce_refs(&self, profile: &radicle::Profile, rid: RepoId) {
+        use radicle::node::Handle as _;
+
+        if !self.announce() {
+            return;
+        }
+        let mut node = radicle::Node::new(profile.home().socket_from_env());
+        if node.is_running()
+            && let Err(e) = node.announce_refs_for(rid, [profile.public_key])
+        {
+            log::error!("Not able to announce changes: {e}");
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Debug, PartialEq, Clone)]
