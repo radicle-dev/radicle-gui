@@ -14,7 +14,9 @@
   import { portal } from "@app/lib/portal";
 
   interface Props {
-    popover: Snippet;
+    // Receives a function that closes the popover at once, for a control
+    // inside it that opens something else.
+    popover: Snippet<[() => void]>;
     placement?: Placement;
     offset?: number;
     stylePadding?: string;
@@ -44,6 +46,38 @@
   let focused = false;
   // Whether a text-selection drag started inside the popover is ongoing.
   let selecting = false;
+  // Whether the popover was opened from code rather than by the pointer, so
+  // that it stays open until the pointer leaves it or a click lands outside.
+  let pinned = $state(false);
+
+  /// Opens the popover until the pointer leaves it or a click lands outside.
+  export function pin() {
+    pinned = true;
+    show.cancel();
+    hide.cancel();
+    visible = true;
+  }
+
+  function clickOutside(event: PointerEvent) {
+    const path = event.composedPath();
+    if (
+      (anchorEl && path.includes(anchorEl)) ||
+      (floatingEl && path.includes(floatingEl))
+    ) {
+      return;
+    }
+    closeNow();
+  }
+
+  // Only a pinned popover listens for clicks outside, so that a page with many
+  // popovers doesn't run a listener for each on every click.
+  $effect(() => {
+    if (!pinned) {
+      return;
+    }
+    window.addEventListener("pointerdown", clickOutside);
+    return () => window.removeEventListener("pointerdown", clickOutside);
+  });
 
   const show = debounce(() => {
     visible = true;
@@ -61,10 +95,19 @@
   // Any one of pointer, focus or an ongoing selection drag is enough to keep
   // the popover open, so closing waits until none of them holds it.
   function close() {
-    if (!hovering && !focused && !selecting) {
+    if (!hovering && !focused && !selecting && !pinned) {
       show.cancel();
       hide();
     }
+  }
+
+  function closeNow() {
+    pinned = false;
+    hovering = false;
+    focused = false;
+    show.cancel();
+    hide.cancel();
+    visible = false;
   }
 
   function enter() {
@@ -74,6 +117,7 @@
 
   function leave() {
     hovering = false;
+    pinned = false;
     close();
   }
 
@@ -177,7 +221,7 @@
       onfocusout={blur}
       onpointerdown={startSelection}
       onclick={e => e.stopPropagation()}>
-      {@render popover()}
+      {@render popover(closeNow)}
     </div>
   {/if}
 </div>
