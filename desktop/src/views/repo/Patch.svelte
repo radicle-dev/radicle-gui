@@ -32,6 +32,7 @@
   import { scrollBehavior } from "@app/lib/motion";
   import { setPatchActivitySource } from "@app/lib/patchActivityContext";
   import { patchContributions } from "@app/lib/patchContributions";
+  import { mergedRevision } from "@app/lib/patchTimeline";
   import { queryClient } from "@app/lib/query";
   import type { ReviewEntry } from "@app/lib/reviewSummary";
   import { compareRange, revisionRange } from "@app/lib/revisionCompare";
@@ -850,6 +851,14 @@
     min-width: 0;
     max-width: 24rem;
   }
+  .latest-chip {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0 0.375rem;
+    border-radius: var(--border-radius-sm);
+    background-color: var(--color-surface-brand-subtle);
+    color: var(--color-text-brand);
+  }
   .revision-title.empty {
     color: var(--color-text-quaternary);
   }
@@ -1085,6 +1094,9 @@
           <span class="revision-title" class:empty={title === undefined}>
             {title ?? "No description"}
           </span>
+          {#if rev.id === latestRevision.id}
+            <span class="latest-chip txt-body-s-medium">Latest</span>
+          {/if}
           <span class="revision-author">
             <NodeId {...authorForNodeId(rev.author)} />
           </span>
@@ -1203,7 +1215,13 @@
             rid={repo.rid}
             patchId={patch.id}
             revisionId={selectedRevision.id}
-            laterRevisions={selectedRevision.id !== latestRevision.id} />
+            onRebased={selectRevision}
+            {revisions}
+            onSelectRevision={selectRevision}
+            {revisionList}
+            expected={patch.state.status !== "merged" &&
+              repo.delegates.some(d => d.did === ownDid) &&
+              mergedRevision(activity, ownDid) !== selectedRevision.id} />
           {#if ownDraftReview}
             {#if patchView !== "changes"}
               <Button

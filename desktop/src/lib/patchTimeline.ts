@@ -88,6 +88,15 @@ function latestMerges(
   return latest;
 }
 
+/// The revision that `did` merged last, if any: a later merge replaces an
+/// earlier one.
+export function mergedRevision(
+  activity: Operation<Action>[],
+  did: string,
+): string | undefined {
+  return latestMerges(activity, [did]).get(did)?.revision;
+}
+
 /// For a patch that is not merged: the operation of the latest merge by a
 /// delegate, and how many more delegates have to merge its revision to reach
 /// `threshold`. Only the latest merge of each delegate counts.

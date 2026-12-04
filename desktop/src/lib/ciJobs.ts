@@ -159,3 +159,22 @@ export function aliasMatchesHost(
   if (host.endsWith("." + a)) return true;
   return host.split(".").includes(a);
 }
+
+// The CI status of `head`: "none" without a head, jobs, or a listing of them,
+// "loading" until they are listed.
+export function headStatus(
+  jobs: Job[] | undefined,
+  head: string | undefined,
+  failed = false,
+): Status | "none" | "loading" {
+  if (head === undefined || failed) {
+    return "none";
+  }
+  if (jobs === undefined) {
+    return "loading";
+  }
+  const own = jobs.filter(job => job.commit === head);
+  return own.length === 0
+    ? "none"
+    : aggregateStatus(totalCounts(groupJobs(own)));
+}

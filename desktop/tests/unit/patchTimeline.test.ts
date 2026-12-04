@@ -9,6 +9,7 @@ import type { ActivityItem } from "@app/lib/cobActivity";
 import type { PatchActivityData } from "@app/lib/patchTimeline";
 import {
   awaitedMerges,
+  mergedRevision,
   openingDraftOpId,
   patchTimeline,
 } from "@app/lib/patchTimeline";
@@ -389,6 +390,17 @@ describe("merges", () => {
       by,
     );
   }
+
+  test("mergedRevision is the revision a key merged last", () => {
+    const activity = [
+      revisionOp("r1", 1),
+      mergeOp("m1", 2, "r1", bob),
+      revisionOp("r2", 3),
+      mergeOp("m2", 4, "r2", bob),
+    ];
+    expect(mergedRevision(activity, bob.did)).toBe("r2");
+    expect(mergedRevision(activity, alice.did)).toBeUndefined();
+  });
 
   describe("awaitedMerges", () => {
     test("counts the delegates still needed on the latest merge", () => {
