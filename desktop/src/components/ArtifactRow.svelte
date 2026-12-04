@@ -39,6 +39,8 @@
     delegateIds: Set<string>;
     cidLabel: string;
     seeding: boolean;
+    /** The endpoint the node serves on, while it runs. */
+    ownLocation: string | undefined;
     onChange: () => Promise<void>;
   }
 
@@ -50,6 +52,7 @@
     delegateIds,
     cidLabel,
     seeding,
+    ownLocation,
     onChange,
   }: Props = $props();
 
@@ -1102,9 +1105,9 @@
                             </Button>
                           {/snippet}
                           {#snippet popover()}
-                            <!-- Withdrawing your own endpoint also unseeds, as in Unseed. -->
-                            {@const unseeds =
-                              url.startsWith("radiroh:") && seeding}
+                            <!-- Withdrawing this node's endpoint also unseeds, as in Unseed.
+                                 A stale endpoint of ours is only removed. -->
+                            {@const unseeds = url === ownLocation && seeding}
                             {@const busy = savingLocation || unseeding}
                             <div class="confirm-remove">
                               <div class="confirm-remove-text">

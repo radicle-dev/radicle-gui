@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ArtifactNodeStatus } from "@bindings/artifact/ArtifactNodeStatus";
   import type { ArtifactDigest } from "@bindings/cob/release/ArtifactDigest";
   import type { Release } from "@bindings/cob/release/Release";
   import type { ReleaseScope } from "@bindings/cob/release/ReleaseScope";
@@ -222,6 +223,8 @@
   }
 
   let seededCids = $state<Set<string>>(new Set());
+  // The endpoint the node serves on, to tell it apart from stale ones.
+  let ownLocation = $state<string | undefined>(undefined);
   // Deleting it here navigates by itself, as does leaving the view while a
   // refresh is under way.
   let deleting = false;
@@ -234,6 +237,13 @@
   onInvalidate(queryClient, () => keys.release(repo.rid, release.id), refresh);
 
   async function refreshSeeded() {
+    try {
+      // Asked each time: a restarted node may serve on a new endpoint.
+      ownLocation = (await invoke<ArtifactNodeStatus>("artifact_node_status"))
+        .endpointId;
+    } catch {
+      ownLocation = undefined;
+    }
     try {
       const cids = await invoke<string[]>("seeded_artifacts", {
         rid: repo.rid,
@@ -534,6 +544,7 @@
               {delegateIds}
               cidLabel={cidLabels.get(artifact.cid) ?? artifact.cid}
               seeding={seededCids.has(artifact.cid)}
+              {ownLocation}
               onChange={refresh} />
           {/each}
         </div>

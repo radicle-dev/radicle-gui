@@ -237,41 +237,76 @@ test("a location added by someone else cannot be removed", async ({
   await expect(page.getByTitle("Remove location")).toBeHidden();
 });
 
-// A valid endpoint URL. A bare `radiroh://` names no node and is refused.
+// Valid endpoint URLs. A bare `radiroh://` names no node and is refused.
 const ENDPOINT_URL =
   "radiroh://25igmk4u75iqsbosfvep5sxoozazizgoxfnuqzsnl22pbddig5ra";
+const OTHER_ENDPOINT_URL =
+  "radiroh://lq7mai6zkipq5hoymbvpetcjtfxkfnlpzsmphw3dy7zvl24s6ixa";
 
-test("removing your node's location while seeding stops seeding", async ({
-  page,
-  peer,
-}) => {
+// Adds `url` as a location on a new release and opens its artifact. The test
+// peers run no artifact node, so the app is made to report one that serves on
+// `endpoint` and seeds the artifact.
+async function seededWithLocation(
+  page: Page,
+  peer: RadiclePeer,
+  url: string,
+  endpoint: string,
+) {
+  await page.route(/\/artifact_node_status$/, route =>
+    route.fulfill({ json: { endpointId: endpoint } }),
+  );
   const rid = await fillRelease(page, peer);
   await page.getByRole("button", { name: "Create release" }).click();
   await expect(page).toHaveURL(new RegExp(`/repos/${rid}/releases/\\w+`));
   await page.getByRole("button", { name: /build\.tar/ }).click();
   await page.getByTitle("Add a URL others can download").click();
-  await page.getByPlaceholder("https://…").fill(ENDPOINT_URL);
+  await page.getByPlaceholder("https://…").fill(url);
   const added = page.waitForRequest(/\/add_artifact_location$/);
   await page.getByPlaceholder("https://…").press("Enter");
   const { cid, releaseId } = (await added).postDataJSON();
-  await expect(page.getByText(ENDPOINT_URL)).toBeVisible();
+  await expect(page.getByText(url)).toBeVisible();
 
-  // The test peers run no artifact node, so it is made to report the
-  // artifact as seeded and to accept the unseed.
   await page.route(/\/seeded_artifacts$/, route =>
     route.fulfill({ json: [cid] }),
+  );
+  await reload(page);
+  await page.getByRole("button", { name: /build\.tar/ }).click();
+  return { cid, releaseId };
+}
+
+test("removing your node's location while seeding stops seeding", async ({
+  page,
+  peer,
+}) => {
+  const { cid, releaseId } = await seededWithLocation(
+    page,
+    peer,
+    ENDPOINT_URL,
+    ENDPOINT_URL,
   );
   const unseed = page.waitForRequest(/\/unseed_artifact$/);
   await page.route(/\/unseed_artifact$/, route =>
     route.fulfill({ json: null }),
   );
-  await reload(page);
-  await page.getByRole("button", { name: /build\.tar/ }).click();
 
   await page.getByTitle("Remove location").click();
   await expect(page.getByText("Unseed this artifact?")).toBeVisible();
   await page.getByRole("button", { name: "icon-trash Unseed" }).click();
   expect((await unseed).postDataJSON()).toMatchObject({ releaseId, cid });
+});
+
+test("removing a stale endpoint of yours keeps seeding", async ({
+  page,
+  peer,
+}) => {
+  // The node serves on another endpoint, so ENDPOINT_URL is stale.
+  await seededWithLocation(page, peer, ENDPOINT_URL, OTHER_ENDPOINT_URL);
+
+  await page.getByTitle("Remove location").click();
+  await expect(page.getByText("Remove this location?")).toBeVisible();
+  const removed = page.waitForRequest(/\/remove_artifact_location$/);
+  await page.getByRole("button", { name: "icon-trash Remove" }).click();
+  expect((await removed).postDataJSON()).toMatchObject({ url: ENDPOINT_URL });
 });
 
 test("a release by a non-delegate shows a warning", async ({ page, peer }) => {
