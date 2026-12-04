@@ -14,6 +14,7 @@ use traits::repo::Repo;
 use traits::thread::Thread;
 
 pub mod actor;
+pub mod adopt;
 pub mod artifact;
 pub mod auth;
 pub mod binaries;

@@ -5,7 +5,7 @@ use radicle::crypto::PublicKey;
 use radicle::git;
 use radicle::identity::Did;
 
-use super::{MergeState, MergeStatus, Unsupported};
+use super::{MergeState, MergeStatus, NotAgreed, Unsupported};
 use crate::error::Error;
 use crate::test::branches::{BOB, EVE, Fixture, ME, branch_name, key, seeds, signer};
 use crate::test::patches::quiet;
@@ -269,7 +269,12 @@ fn a_forked_target_cannot_be_merged_into() {
     let head = fixture.child(left, "change");
     let (patch, revision) = fixture.patch(ME, "Change", left, head);
 
-    assert_eq!(status(&fixture, patch), MergeStatus::TargetNotAgreed);
+    assert_eq!(
+        status(&fixture, patch),
+        MergeStatus::TargetNotAgreed {
+            reason: NotAgreed::Forked
+        }
+    );
     let error = merge(&fixture, patch, revision, left).unwrap_err();
     assert_eq!(error.code(), "MergeError.Stale");
     assert_eq!(fixture.head(ME), Some(fixture.root));
@@ -282,7 +287,15 @@ fn a_target_without_a_quorum_cannot_be_merged_into() {
     let head = fixture.child(fixture.root, "change");
     let (patch, _) = fixture.patch(ME, "Change", fixture.root, head);
 
-    assert_eq!(status(&fixture, patch), MergeStatus::TargetNotAgreed);
+    assert_eq!(
+        status(&fixture, patch),
+        MergeStatus::TargetNotAgreed {
+            reason: NotAgreed::NoQuorum {
+                known: 1,
+                threshold: 2
+            }
+        }
+    );
 }
 
 #[test]
@@ -296,7 +309,12 @@ fn a_strayed_key_cannot_merge() {
     let head = fixture.child(tip, "change");
     let (patch, revision) = fixture.patch(BOB, "Change", tip, head);
 
-    assert_eq!(status(&fixture, patch), MergeStatus::TargetNotAgreed);
+    assert_eq!(
+        status(&fixture, patch),
+        MergeStatus::TargetNotAgreed {
+            reason: NotAgreed::Strayed
+        }
+    );
     let error = merge(&fixture, patch, revision, tip).unwrap_err();
     assert_eq!(error.code(), "MergeError.Stale");
     assert_eq!(fixture.head(ME), Some(stray));

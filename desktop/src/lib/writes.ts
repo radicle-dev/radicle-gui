@@ -48,6 +48,7 @@ export const mappedWrites = [
   "edit_patch",
   "delete_patch",
   "merge_patch",
+  "adopt_branch",
   "rebase_patch",
   "create_patch_comment",
   "create_patch_review",
@@ -89,8 +90,9 @@ export function writtenKeys(
     case "delete_patch":
       return cob(PATCH, cobId);
     // A merge moves the user's target branch, and marks every patch as merged
-    // whose revision the move brought in.
+    // whose revision the move brought in. So does adopting a delegate's head.
     case "merge_patch":
+    case "adopt_branch":
       return typeof rid === "string"
         ? [
             keys.patchDetails(rid),

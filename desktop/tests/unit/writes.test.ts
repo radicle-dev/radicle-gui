@@ -7,6 +7,7 @@ import { writtenKeys } from "@app/lib/writes";
 const rid = "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5";
 const id = "d87dcfe8c2b3200e78b128d9b959cfdf7063fefe";
 const otherId = "0f3cd6b4cd3b0f1c8bd7f2f6a9f0b4d4b3f0a111";
+const delegate = "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7";
 
 // Whether invalidating `written` refetches the data under `key`.
 function covers(
@@ -54,20 +55,20 @@ describe("writtenKeys", () => {
     );
   });
 
-  test.each([["merge_patch", { rid, cobId: id, revision: id, onto: id }]])(
-    "%s affects every patch, the branches and the counts",
-    (command, args) => {
-      const written = writtenKeys(command, args, null);
+  test.each([
+    ["merge_patch", { rid, cobId: id, revision: id, onto: id }],
+    ["adopt_branch", { rid, branch: "main", delegate, expectedHead: id }],
+  ])("%s affects every patch, the branches and the counts", (command, args) => {
+    const written = writtenKeys(command, args, null);
 
-      expect(covers(written, keys.patch(rid, id))).toBe(true);
-      expect(covers(written, keys.patch(rid, otherId))).toBe(true);
-      expect(covers(written, keys.patches(rid))).toBe(true);
-      expect(covers(written, keys.repoInfo(rid))).toBe(true);
-      expect(covers(written, keys.head(rid, undefined, "main"))).toBe(true);
-      expect(covers(written, branchState(rid, "main").queryKey)).toBe(true);
-      expect(covers(written, keys.issues(rid))).toBe(false);
-    },
-  );
+    expect(covers(written, keys.patch(rid, id))).toBe(true);
+    expect(covers(written, keys.patch(rid, otherId))).toBe(true);
+    expect(covers(written, keys.patches(rid))).toBe(true);
+    expect(covers(written, keys.repoInfo(rid))).toBe(true);
+    expect(covers(written, keys.head(rid, undefined, "main"))).toBe(true);
+    expect(covers(written, branchState(rid, "main").queryKey)).toBe(true);
+    expect(covers(written, keys.issues(rid))).toBe(false);
+  });
 
   test("a rebase affects its patch and the branches, and no other patch", () => {
     const written = writtenKeys(
@@ -82,8 +83,8 @@ describe("writtenKeys", () => {
     expect(covers(written, keys.patch(rid, otherId))).toBe(false);
   });
 
-  test("a merge or a rebase without a repository names nothing", () => {
-    for (const command of ["merge_patch", "rebase_patch"]) {
+  test("a merge, an adoption or a rebase without a repository names nothing", () => {
+    for (const command of ["merge_patch", "adopt_branch", "rebase_patch"]) {
       expect(writtenKeys(command, {}, null)).toEqual([]);
     }
   });

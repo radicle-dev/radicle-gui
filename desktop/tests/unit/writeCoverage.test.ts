@@ -15,6 +15,7 @@ const outsideCache = [
   "actor",
   "actor_profile_history",
   "actors_of_key",
+  "adopt_status",
   "alias",
   "artifact_binaries",
   "artifact_node_running",

@@ -67,6 +67,36 @@ pub async fn patch_merge_status(
 }
 
 #[tauri::command]
+pub async fn adopt_status(
+    ctx: tauri::State<'_, AppState>,
+    rid: identity::RepoId,
+    branch: String,
+    delegate: radicle::crypto::PublicKey,
+    with_patch: bool,
+) -> Result<types::adopt::AdoptState, Error> {
+    blocking(ctx, move |ctx| {
+        ctx.adopt_status(rid, branch, delegate, with_patch)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn adopt_branch(
+    ctx: tauri::State<'_, AppState>,
+    rid: identity::RepoId,
+    branch: String,
+    delegate: radicle::crypto::PublicKey,
+    expected_head: git::Oid,
+    reset_from: Option<git::Oid>,
+    opts: cobs::CobOptions,
+) -> Result<(), Error> {
+    blocking(ctx, move |ctx| {
+        ctx.adopt_branch(rid, branch, delegate, expected_head, reset_from, opts)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn merge_patch(
     ctx: tauri::State<'_, AppState>,
     rid: identity::RepoId,

@@ -2,11 +2,14 @@ use std::collections::BTreeSet;
 
 use radicle::cob::Title;
 use radicle::cob::patch::{PatchId, RevisionId};
+use radicle::crypto::PublicKey;
 use radicle::node::Handle;
 use radicle::patch::cache::Patches as _;
-use radicle::storage::{ReadRepository as _, ReadStorage};
+use radicle::storage::{ReadRepository as _, ReadStorage, SignRepository as _};
 use radicle::{Node, cob, git, identity};
 
+use crate::adopt;
+use crate::adopt::{AdoptPatch, AdoptState, AdoptStatus};
 use crate::branch;
 use crate::cobs;
 use crate::domain::patch::models;
@@ -106,6 +109,64 @@ pub trait Patches: Profile {
             status: assessed.status,
         })
     }
+
+    /// What the local key can do about the head of `delegate` on the
+    /// canonical branch `branch`, a name under `refs/heads`, and the patch on
+    /// that branch whose revision head is nearest that head, among the
+    /// commits past those a quorum has, if `with_patch`: finding it reads
+    /// every patch. Writes nothing.
+    fn adopt_status(
+        &self,
+        rid: identity::RepoId,
+        branch: String,
+        delegate: PublicKey,
+        with_patch: bool,
+    ) -> Result<AdoptState, Error> {
+        let profile = self.profile();
+        let repo = profile.storage.repository(rid)?;
+        let doc = repo.identity_doc()?;
+        let target = branch_name(branch)?;
+        let assessed = adopt::assess(&repo, &doc, &target, &delegate, &profile.public_key)?;
+        let Some(head) = assessed.head.filter(|_| with_patch) else {
+            return Ok(AdoptState {
+                patch: None,
+                status: assessed.status,
+            });
+        };
+        let commits = adopt::patch_range(&repo.backend, assessed.quorum, head)?;
+        let patches = profile.patches(&repo)?;
+        let patch = patches
+            .opened()?
+            .chain(patches.drafted()?)
+            .chain(patches.merged()?)
+            .filter_map(|patch| patch.ok())
+            .filter(|(_, patch)| patch.is_targeted_by(&doc, &target).unwrap_or(false))
+            .filter_map(|(id, patch)| {
+                let included = merge::included(id, &patch, &commits)?;
+                let head = git::raw::Oid::from(included.head);
+                let nearness = commits.iter().position(|commit| *commit == head)?;
+                Some((nearness, id, patch))
+            })
+            .min_by_key(|(nearness, _, _)| *nearness)
+            .map(|(_, id, patch)| AdoptPatch {
+                id,
+                title: patch.title().to_owned(),
+            });
+
+        Ok(AdoptState {
+            patch,
+            status: assessed.status,
+        })
+    }
+}
+
+/// The branch `refs/heads/<name>`; `InvalidName` if `name` is no reference
+/// name.
+fn branch_name(name: String) -> Result<git::fmt::Qualified<'static>, Error> {
+    let name = git::fmt::RefString::try_from(name.as_str())
+        .map_err(|_| branch::Error::InvalidName(name.clone()))?;
+
+    Ok(git::refs::branch(&name).to_owned())
 }
 
 pub trait PatchesMut: Profile {
@@ -492,6 +553,74 @@ pub trait PatchesMut: Profile {
         }
 
         let canonical = merge::set_canonical(&repo, &doc, &assessed.target);
+
+        opts.announce_refs(&profile, rid);
+
+        canonical
+    }
+
+    /// Moves the local key's canonical branch `branch`, a name under
+    /// `refs/heads`, to the head of `delegate` by fast-forward. Every open
+    /// patch on that branch whose revision head the move brings in records
+    /// a merge, as a push through `git-remote-rad` does. `expected_head`
+    /// is the head of the delegate that the caller saw. With `reset_from`,
+    /// the head of the local key's branch that the caller saw, a head that
+    /// would reset the branch is adopted too, dropping the commits the head
+    /// lacks. `Stale` if the delegate's head is another by now, the head is
+    /// no longer `Adoptable` (or `WouldReset` from `reset_from`), or the
+    /// local key's branch moved meanwhile; nothing is written then.
+    fn adopt_branch(
+        &self,
+        rid: identity::RepoId,
+        branch: String,
+        delegate: PublicKey,
+        expected_head: git::Oid,
+        reset_from: Option<git::Oid>,
+        opts: cobs::CobOptions,
+    ) -> Result<(), Error> {
+        let profile = self.profile();
+        let repo = profile.storage.repository(rid)?;
+        let signer = profile.signer()?;
+        let me = profile.public_key;
+        let doc = repo.identity_doc()?;
+        let target = branch_name(branch)?;
+        let assessed = adopt::assess(&repo, &doc, &target, &delegate, &me)?;
+        let head = match assessed.status {
+            AdoptStatus::Adoptable { head, .. } if head == expected_head => head,
+            AdoptStatus::WouldReset { head, mine, .. }
+                if head == expected_head && reset_from == Some(mine) =>
+            {
+                head
+            }
+            _ => return Err(merge::Error::Stale.into()),
+        };
+        let name = target.with_namespace((&me).into());
+
+        let moved = merge::Moved::new(
+            &repo,
+            name.as_str(),
+            head.into(),
+            assessed.mine,
+            "desktop: adopt branch",
+        )?;
+        // Without a patch to record a merge on, nothing else signs the move.
+        if let Err(e) = repo.sign_refs(&signer) {
+            moved.undo(&repo, &signer);
+            return Err(e.into());
+        }
+
+        let mut patches = profile.patches_mut(&repo, &signer)?;
+        merge::record_included(
+            &mut patches,
+            &repo,
+            &doc,
+            &signer,
+            &target,
+            &assessed.commits,
+            None,
+        );
+
+        let canonical = merge::set_canonical(&repo, &doc, &target);
 
         opts.announce_refs(&profile, rid);
 

@@ -67,7 +67,7 @@ pub enum MergeStatus {
     NotAllowed,
     /// The delegates of the target branch are forked or lack a quorum, or
     /// the local key's branch has strayed from theirs.
-    TargetNotAgreed,
+    TargetNotAgreed { reason: NotAgreed },
     /// The patch is merged.
     #[serde(rename_all = "camelCase")]
     Merged {
@@ -119,6 +119,20 @@ pub enum MergeStatus {
     Overlaps { paths: Vec<String> },
     #[serde(rename_all = "camelCase")]
     Unsupported { reason: Unsupported },
+}
+
+/// Why the target branch has no tip to merge onto.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+#[ts(export_to = "cob/patch/")]
+pub enum NotAgreed {
+    /// The heads of the delegates diverge.
+    Forked,
+    /// Fewer delegates than the threshold have the branch in storage.
+    NoQuorum { known: usize, threshold: usize },
+    /// The local key's branch has commits that the tip lacks.
+    Strayed,
 }
 
 /// Why the app cannot merge a revision.
@@ -213,14 +227,30 @@ pub(crate) fn assess(
             reason: Unsupported::Archived,
         });
     }
+    // The rule of the target allows the local key, so the branch has one.
     let Some(state) = branch::state(repo, doc, &target, aliases)? else {
-        return settle(MergeStatus::TargetNotAgreed);
+        return settle(MergeStatus::TargetNotAgreed {
+            reason: NotAgreed::NoQuorum {
+                known: 0,
+                threshold: 0,
+            },
+        });
     };
     let (tip, quorum) = match state.agreement {
         Agreement::Agreed { tip } => (tip, Some(tip)),
         Agreement::Pending { quorum, tip, .. } => (tip, quorum),
-        Agreement::Forked { .. } | Agreement::NoQuorum { .. } => {
-            return settle(MergeStatus::TargetNotAgreed);
+        Agreement::Forked { .. } => {
+            return settle(MergeStatus::TargetNotAgreed {
+                reason: NotAgreed::Forked,
+            });
+        }
+        Agreement::NoQuorum { known } => {
+            return settle(MergeStatus::TargetNotAgreed {
+                reason: NotAgreed::NoQuorum {
+                    known,
+                    threshold: state.threshold,
+                },
+            });
         }
     };
     let tip = git::raw::Oid::from(tip);
@@ -246,7 +276,9 @@ pub(crate) fn assess(
     let status = if in_mine {
         MergeStatus::AlreadyInBranch { onto: tip.into() }
     } else if strayed {
-        MergeStatus::TargetNotAgreed
+        MergeStatus::TargetNotAgreed {
+            reason: NotAgreed::Strayed,
+        }
     } else {
         // `tip` contains the head of every delegate that has not strayed. If
         // the local key's branch moves, from behind, to a head that `tip`

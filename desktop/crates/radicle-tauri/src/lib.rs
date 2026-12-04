@@ -100,6 +100,8 @@ pub fn run() {
             cob::issue::rebuild_issue_cache,
             cob::job::list_jobs,
             cob::patch::activity_by_patch,
+            cob::patch::adopt_branch,
+            cob::patch::adopt_status,
             cob::patch::delete_patch,
             cob::patch::edit_patch,
             cob::patch::list_patches,

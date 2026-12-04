@@ -27,6 +27,8 @@ pub enum Error {
     Quorum(#[from] QuorumError),
     #[error("the canonical value {oid} of '{branch}' is not a commit")]
     NotACommit { branch: String, oid: git::Oid },
+    #[error("'{0}' is not a branch name")]
+    InvalidName(String),
 }
 
 impl Error {
@@ -34,6 +36,7 @@ impl Error {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::NotACommit { .. } => "BranchError.NotACommit",
+            Self::InvalidName(_) => "BranchError.InvalidName",
             Self::Repository(_) | Self::Git(_) | Self::FindObjects(_) | Self::Quorum(_) => {
                 "UnknownError"
             }
