@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Job } from "@bindings/repo/Job";
+  import type { Snippet } from "svelte";
 
   import { keys } from "@radicle-gui/core/keys";
   import { createQuery } from "@radicle-gui/ui/lib/query.svelte";
@@ -27,9 +28,12 @@
     commit: string;
     rid: string;
     styleHeight?: "1.75rem" | "2rem" | "2.5rem";
+    // Shown before the widget. With a label, a commit without jobs says so
+    // rather than showing nothing.
+    label?: Snippet;
   }
 
-  const { commit, rid, styleHeight = "2rem" }: Props = $props();
+  const { commit, rid, styleHeight = "2rem", label }: Props = $props();
 
   const collapsed = new SvelteSet<string>();
   let popoverExpanded: boolean = $state(false);
@@ -159,124 +163,165 @@
   .run-affordance.muted {
     font: var(--txt-body-s-regular);
   }
+  .labelled {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  /* Sized like the "Latest" label next to it on the Changes tab. Also used
+     for "No CI jobs". */
+  .loading {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0 0.375rem;
+    border-radius: var(--border-radius-sm);
+    background-color: var(--color-surface-subtle);
+    color: var(--color-text-tertiary);
+  }
 </style>
 
-{#if loadedJobs}
-  {@const jobs = loadedJobs}
-  {#if jobs.length > 0}
-    {@const groups = groupJobs(jobs)}
-    {@const overallCounts = totalCounts(groups)}
-    {@const overall = aggregateStatus(overallCounts)}
-    {#snippet statusChip(status: Status)}
-      <span class="chip {status}">
-        {#if status === "succeeded"}
-          <Icon name="checkmark" />
-        {:else if status === "failed"}
-          <Icon name="close" />
-        {:else}
-          <Icon name="hourglass" />
-        {/if}
-      </span>
-    {/snippet}
-    {#snippet runRow(view: RunView)}
-      {#if view.safeLog}
-        <a
-          class="row run-row"
-          href={view.safeLog}
-          target="_blank"
-          rel="noopener noreferrer">
-          {@render statusChip(view.run.status)}
-          <span class="run-label">
-            run <span class="run-id">{view.label}</span>
-          </span>
-          <span class="run-affordance">
-            <Icon name="open-external" />
-          </span>
-        </a>
+{#if loadedJobs === undefined}
+  {#if label}
+    <span class="labelled" style:min-height={styleHeight}>
+      {@render label()}
+      {@render loading()}
+    </span>
+  {:else}
+    {@render loading()}
+  {/if}
+{:else if loadedJobs.length > 0}
+  {#if label}
+    <span class="labelled" style:min-height={styleHeight}>
+      {@render label()}
+      {@render widget(loadedJobs)}
+    </span>
+  {:else}
+    {@render widget(loadedJobs)}
+  {/if}
+{:else if label}
+  <!-- Only with a label: in a list of commits, one per commit would be noise. -->
+  <span class="labelled" style:min-height={styleHeight}>
+    {@render label()}
+    <span class="loading txt-body-s-medium">No CI jobs</span>
+  </span>
+{/if}
+
+{#snippet loading()}
+  <span class="loading txt-body-s-medium">Loading CI…</span>
+{/snippet}
+
+{#snippet widget(jobs: Job[])}
+  {@const groups = groupJobs(jobs)}
+  {@const overallCounts = totalCounts(groups)}
+  {@const overall = aggregateStatus(overallCounts)}
+  {#snippet statusChip(status: Status)}
+    <span class="chip {status}">
+      {#if status === "succeeded"}
+        <Icon name="checkmark" />
+      {:else if status === "failed"}
+        <Icon name="close" />
       {:else}
-        <div class="row run-row">
-          {@render statusChip(view.run.status)}
-          <span class="run-label">
-            run <span class="run-id">{view.label}</span>
-          </span>
-          <span class="run-affordance muted">(no log)</span>
-        </div>
+        <Icon name="hourglass" />
       {/if}
+    </span>
+  {/snippet}
+  {#snippet runRow(view: RunView)}
+    {#if view.safeLog}
+      <a
+        class="row run-row"
+        href={view.safeLog}
+        target="_blank"
+        rel="noopener noreferrer">
+        {@render statusChip(view.run.status)}
+        <span class="run-label">
+          run <span class="run-id">{view.label}</span>
+        </span>
+        <span class="run-affordance">
+          <Icon name="open-external" />
+        </span>
+      </a>
+    {:else}
+      <div class="row run-row">
+        {@render statusChip(view.run.status)}
+        <span class="run-label">
+          run <span class="run-id">{view.label}</span>
+        </span>
+        <span class="run-affordance muted">(no log)</span>
+      </div>
+    {/if}
+  {/snippet}
+  <Popover placement="bottom-end" bind:expanded={popoverExpanded}>
+    {#snippet toggle(onclick)}
+      <Button
+        variant="naked"
+        {styleHeight}
+        onclick={e => {
+          e.stopPropagation();
+          onclick();
+        }}
+        active={popoverExpanded}>
+        {@render statusChip(overall)}
+        {statusLabel(overallCounts)}
+        <Icon name="chevron-down" />
+      </Button>
     {/snippet}
-    <Popover placement="bottom-end" bind:expanded={popoverExpanded}>
-      {#snippet toggle(onclick)}
-        <Button
-          variant="naked"
-          {styleHeight}
-          onclick={e => {
-            e.stopPropagation();
-            onclick();
-          }}
-          active={popoverExpanded}>
-          {@render statusChip(overall)}
-          {statusLabel(overallCounts)}
-          <Icon name="chevron-down" />
-        </Button>
-      {/snippet}
 
-      {#snippet popover()}
-        <div
-          style:border="1px solid var(--color-border-subtle)"
-          style:border-radius="var(--border-radius-sm)"
-          style:background-color="var(--color-surface-canvas)"
-          style:padding="0.25rem">
-          <div class="popover-body">
-            {#each groups as group (group.nodeKey)}
-              {@const isCollapsed = collapsed.has(group.nodeKey)}
-              <div class="node-group">
-                <div
-                  class="row node-header"
-                  role="button"
-                  tabindex="0"
-                  onclick={() => toggleNode(group.nodeKey)}
-                  onkeydown={e => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      toggleNode(group.nodeKey);
-                    }
-                  }}>
-                  <span class="chevron">
-                    <Icon
-                      name={isCollapsed ? "chevron-right" : "chevron-down"} />
-                  </span>
-                  {@render statusChip(group.status)}
-                  <span class="node-name">
-                    <NodeId {...authorForNodeId(group.author)} />
-                    {#if group.inlineHost}
-                      <span class="inline-host">· {group.inlineHost}</span>
-                    {/if}
-                  </span>
-                  <span class="count">
-                    {statusLabel(group.counts)}
-                  </span>
-                </div>
+    {#snippet popover()}
+      <div
+        style:border="1px solid var(--color-border-subtle)"
+        style:border-radius="var(--border-radius-sm)"
+        style:background-color="var(--color-surface-canvas)"
+        style:padding="0.25rem">
+        <div class="popover-body">
+          {#each groups as group (group.nodeKey)}
+            {@const isCollapsed = collapsed.has(group.nodeKey)}
+            <div class="node-group">
+              <div
+                class="row node-header"
+                role="button"
+                tabindex="0"
+                onclick={() => toggleNode(group.nodeKey)}
+                onkeydown={e => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    toggleNode(group.nodeKey);
+                  }
+                }}>
+                <span class="chevron">
+                  <Icon name={isCollapsed ? "chevron-right" : "chevron-down"} />
+                </span>
+                {@render statusChip(group.status)}
+                <span class="node-name">
+                  <NodeId {...authorForNodeId(group.author)} />
+                  {#if group.inlineHost}
+                    <span class="inline-host">· {group.inlineHost}</span>
+                  {/if}
+                </span>
+                <span class="count">
+                  {statusLabel(group.counts)}
+                </span>
+              </div>
 
-                {#if !isCollapsed}
-                  {#if group.flatRuns}
-                    {#each group.flatRuns as view (view.run.runId)}
+              {#if !isCollapsed}
+                {#if group.flatRuns}
+                  {#each group.flatRuns as view (view.run.runId)}
+                    {@render runRow(view)}
+                  {/each}
+                {:else}
+                  {#each group.hosts as host}
+                    <div class="row host-row">
+                      <span>{host.host}</span>
+                    </div>
+                    {#each host.runs as view (view.run.runId)}
                       {@render runRow(view)}
                     {/each}
-                  {:else}
-                    {#each group.hosts as host}
-                      <div class="row host-row">
-                        <span>{host.host}</span>
-                      </div>
-                      {#each host.runs as view (view.run.runId)}
-                        {@render runRow(view)}
-                      {/each}
-                    {/each}
-                  {/if}
+                  {/each}
                 {/if}
-              </div>
-            {/each}
-          </div>
+              {/if}
+            </div>
+          {/each}
         </div>
-      {/snippet}
-    </Popover>
-  {/if}
-{/if}
+      </div>
+    {/snippet}
+  </Popover>
+{/snippet}
