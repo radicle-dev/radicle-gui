@@ -16,6 +16,7 @@ use ts_rs::TS;
 
 use crate::branch;
 use crate::branch::Agreement;
+use crate::cobs::Author;
 use crate::rebase;
 
 #[derive(Debug, thiserror::Error)]
@@ -55,7 +56,69 @@ pub struct MergeState {
     pub revision: RevisionId,
     /// The branch the patch targets, without `refs/heads/`.
     pub target: String,
+    /// The merges that count towards the target branch; `None` if no rule
+    /// matches it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub merges: Option<Merges>,
     pub status: MergeStatus,
+}
+
+/// The merges of the DIDs that the rule of a target branch allows.
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "cob/patch/")]
+pub struct Merges {
+    /// How many of them have to merge the same revision.
+    pub threshold: usize,
+    /// One for each DID the rule allows, in the order of the rule.
+    pub delegates: Vec<DelegateMerge>,
+}
+
+/// A DID that the rule of a target branch allows, and its merge.
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+#[ts(export_to = "cob/patch/")]
+pub struct DelegateMerge {
+    pub author: Author,
+    /// The revision it merged; `None` without a merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<String>", optional)]
+    pub revision: Option<RevisionId>,
+    /// Whether it is the local key.
+    pub me: bool,
+}
+
+/// The merges of `patch` by the DIDs that the rule of `target` allows.
+pub(crate) fn merges(
+    doc: &Doc,
+    patch: &Patch,
+    target: &git::fmt::Qualified,
+    me: &PublicKey,
+    aliases: &impl AliasStore,
+) -> Result<Option<Merges>, crate::error::Error> {
+    let crefs = doc.canonical_refs().map_err(RepositoryError::from)?;
+    let Some((_, rule)) = crefs.rules().matches(target).next() else {
+        return Ok(None);
+    };
+    let delegates = rule
+        .allowed()
+        .iter()
+        .map(|did| DelegateMerge {
+            author: Author::new(did, aliases),
+            revision: patch
+                .merges()
+                .find(|(actor, _)| Did::from(**actor) == *did)
+                .map(|(_, merge)| merge.revision),
+            me: *did == Did::from(*me),
+        })
+        .collect();
+    Ok(Some(Merges {
+        threshold: usize::from(*rule.threshold()),
+        delegates,
+    }))
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -74,7 +137,7 @@ pub enum MergeStatus {
         #[ts(as = "String")]
         revision: RevisionId,
     },
-    /// The local key merged a revision, and the patch waits for other
+    /// The local key merged this revision, and the patch waits for other
     /// delegates.
     #[serde(rename_all = "camelCase")]
     MergedByMe {
@@ -217,7 +280,12 @@ pub(crate) fn assess(
             revision: *revision,
         });
     }
-    if let Some((_, merge)) = patch.merges().find(|(actor, _)| *actor == me) {
+    // A later merge replaces an earlier one of the same key, so a key that
+    // merged another revision can merge this one instead, e.g. to add up
+    // with the merges of the other delegates.
+    if let Some((_, merge)) = patch.merges().find(|(actor, _)| *actor == me)
+        && merge.revision == revision.id()
+    {
         return settle(MergeStatus::MergedByMe {
             revision: merge.revision,
         });

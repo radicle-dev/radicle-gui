@@ -98,6 +98,13 @@ pub trait Patches: Profile {
             &profile.aliases(),
             rebase,
         )?;
+        let merges = merge::merges(
+            &doc,
+            &patch,
+            &assessed.target,
+            &profile.public_key,
+            &profile.aliases(),
+        )?;
         let target = assessed.target.as_str();
 
         Ok(MergeState {
@@ -106,6 +113,7 @@ pub trait Patches: Profile {
                 .strip_prefix("refs/heads/")
                 .unwrap_or(target)
                 .to_owned(),
+            merges,
             status: assessed.status,
         })
     }

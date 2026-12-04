@@ -433,6 +433,69 @@ fn a_revision_in_the_target_that_the_branch_cannot_move_to_is_unsupported() {
 }
 
 #[test]
+fn the_state_lists_the_merges_of_the_allowed_delegates() {
+    let fixture = Fixture::new(&[BOB, EVE], 2);
+    for peer in [ME, BOB, EVE] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let head = fixture.child(fixture.root, "change");
+    let (patch, revision) = fixture.patch(ME, "Change", fixture.root, head);
+    fixture.set_head(BOB, head);
+    fixture.merge_as(BOB, patch, revision, head);
+
+    let merges = state(&fixture, patch).merges.unwrap();
+    assert_eq!(merges.threshold, 2);
+    let merged = merges
+        .delegates
+        .iter()
+        .map(|d| (*d.author.did(), d.revision))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        merged,
+        [
+            (Did::from(key(ME)), None),
+            (Did::from(key(BOB)), Some(revision)),
+            (Did::from(key(EVE)), None),
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn a_merge_of_another_revision_replaces_the_earlier_one() {
+    let fixture = Fixture::new(&[BOB], 2);
+    let older = fixture.child(fixture.root, "older");
+    let newer = fixture.child(older, "newer");
+    for peer in [ME, BOB] {
+        fixture.set_head(peer, fixture.root);
+    }
+    let (patch, first) = fixture.patch(BOB, "Change", fixture.root, older);
+    let second = fixture.revise(BOB, patch, fixture.root, newer);
+    fixture.set_head(BOB, newer);
+    fixture.merge_as(BOB, patch, second, newer);
+    merge(&fixture, patch, first, newer).unwrap();
+    assert_eq!(fixture.head(ME), Some(older));
+    assert!(matches!(
+        fixture.get_patch(patch).state(),
+        State::Open { .. }
+    ));
+
+    let MergeStatus::FastForward { onto } = status(&fixture, patch) else {
+        panic!("the newer revision can be merged instead");
+    };
+    merge(&fixture, patch, second, onto.into()).unwrap();
+
+    assert_eq!(fixture.head(ME), Some(newer));
+    assert_eq!(
+        fixture.get_patch(patch).state(),
+        &State::Merged {
+            revision: second,
+            commit: newer.into(),
+        }
+    );
+}
+
+#[test]
 fn an_undone_move_puts_the_branch_back() {
     let fixture = Fixture::new(&[], 1);
     let next = fixture.child(fixture.root, "next");
