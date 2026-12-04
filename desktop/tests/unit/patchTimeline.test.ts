@@ -8,6 +8,7 @@ import { describe, expect, test } from "vitest";
 import type { ActivityItem } from "@app/lib/cobActivity";
 import type { PatchActivityData } from "@app/lib/patchTimeline";
 import {
+  adoptableMerges,
   awaitedMerges,
   mergedRevision,
   openingDraftOpId,
@@ -473,6 +474,51 @@ describe("merges", () => {
         opId: "m2",
         count: 1,
       });
+    });
+  });
+
+  describe("adoptableMerges", () => {
+    test("is empty without a merge of the key", () => {
+      const activity = [revisionOp("r1", 1), mergeOp("m1", 2, "r1", bob)];
+      expect(adoptableMerges(activity, delegates, alice.did).size).toBe(0);
+    });
+
+    test("lists the latest merges of other revisions by other delegates", () => {
+      const activity = [
+        revisionOp("r1", 1),
+        revisionOp("r2", 2),
+        mergeOp("m1", 3, "r1", bob),
+        mergeOp("m2", 4, "r2", alice),
+        mergeOp("m3", 5, "r2", eve),
+        mergeOp("m4", 6, "r1", author("mallory")),
+      ];
+      expect([...adoptableMerges(activity, delegates, alice.did)]).toEqual([
+        ["m1", { revision: "r1", mine: "r2" }],
+      ]);
+    });
+
+    test("drops a merge that a later one of the same delegate replaced", () => {
+      const activity = [
+        revisionOp("r1", 1),
+        revisionOp("r2", 2),
+        mergeOp("m1", 3, "r1", bob),
+        mergeOp("m2", 4, "r2", alice),
+        mergeOp("m3", 5, "r2", bob),
+      ];
+      expect(adoptableMerges(activity, delegates, alice.did).size).toBe(0);
+    });
+
+    test("follows the key's latest merge", () => {
+      const activity = [
+        revisionOp("r1", 1),
+        revisionOp("r2", 2),
+        mergeOp("m1", 3, "r1", bob),
+        mergeOp("m2", 4, "r1", alice),
+        mergeOp("m3", 5, "r2", alice),
+      ];
+      expect([...adoptableMerges(activity, delegates, alice.did)]).toEqual([
+        ["m1", { revision: "r1", mine: "r2" }],
+      ]);
     });
   });
 });

@@ -193,12 +193,34 @@
 
   const status = $derived(mergeState?.status);
   // The local key's merge of another revision, which merging this one
-  // replaces.
+  // replaces, with the head of the key's branch.
   const replaced = $derived.by(() => {
     const mine = mergeState?.merges?.delegates.find(d => d.me);
     return mine?.revision && mine.revision !== mergeState?.revision
-      ? { number: numbers[mine.revision] }
+      ? { number: numbers[mine.revision], head: mine.head }
       : undefined;
+  });
+  // Merging in place of that merge by moving the local key's branch to the
+  // head of this revision, which drops only the commits of the other.
+  const reset = $derived.by(() => {
+    if (!current || !mergeState?.resettable || !replaced?.head || !shown) {
+      return undefined;
+    }
+    const from = replaced.head;
+    const to = shown.head;
+    switch (status?.status) {
+      case "alreadyInBranch":
+        return { from, to, back: true };
+      case "needsRebase":
+        return { from, to, back: false };
+      case "targetNotAgreed":
+        return status.reason.kind === "forked" ||
+          status.reason.kind === "strayed"
+          ? { from, to, back: false }
+          : undefined;
+      default:
+        return undefined;
+    }
   });
   // Whether the status is that of the selected revision. Until it is, the
   // buttons ignore clicks but keep their look, so that switching revisions
@@ -242,7 +264,13 @@
   });
 
   $effect(() => {
-    if (expanded && current && needsRebase && rebaseStatus === undefined) {
+    if (
+      expanded &&
+      current &&
+      needsRebase &&
+      !reset &&
+      rebaseStatus === undefined
+    ) {
       error = undefined;
       void refreshRebase();
     }
@@ -276,6 +304,19 @@
         cobId: patchId,
         revision: revisionId,
         onto,
+        opts: { announce: $nodeRunning && $announce },
+      }),
+    );
+  }
+
+  async function resetAndMerge(from: string, to: string) {
+    await write(() =>
+      invoke("adopt_merge", {
+        rid,
+        cobId: patchId,
+        revision: revisionId,
+        expectedHead: to,
+        resetFrom: from,
         opts: { announce: $nodeRunning && $announce },
       }),
     );
@@ -555,20 +596,36 @@
           </span>
           into {@render branch(true)}
         </div>
-        {#if replaced && current}
+        {#if replaced && current && !reset}
           <span class="note">
             You merged revision r{replaced.number}. Merging revision r{revisionNumber}
             replaces that merge.
           </span>
         {/if}
-        {#if needsRebase && !(detail?.status === "unsupported" && detail.reason === "alreadyInTarget")}
+        {#if reset}
+          <span class="with-chips">
+            You merged revision r{replaced?.number}. Merging revision r{revisionNumber}
+            replaces that merge, and your {@render branch()}
+            {reset.back ? "moves back" : "moves"} to this revision.
+            {@render thresholdNote()}
+          </span>
+          {@render mergesRow()}
+          {@render ciRow()}
+          <span class="note">
+            The commits of revision r{replaced?.number} that it drops stay in the
+            patch.
+          </span>
+          {@render mergeActions(() => resetAndMerge(reset.from, reset.to))}
+        {:else if needsRebase && !(detail?.status === "unsupported" && detail.reason === "alreadyInTarget")}
           <span>Only fast-forward merges are supported.</span>
           <span class="with-chips">
             This revision is not based on the tip of {@render branch()} and needs
             a rebase first.
           </span>
         {/if}
-        {#if failed}
+        {#if reset}
+          <!-- Shown above. -->
+        {:else if failed}
           <span class="error" role="alert">
             Couldn't check whether this patch can be merged.
           </span>

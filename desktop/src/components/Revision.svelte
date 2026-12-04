@@ -36,7 +36,11 @@
   } from "@app/lib/invoke";
   import { motion } from "@app/lib/motion";
   import type { PatchActivityData } from "@app/lib/patchTimeline";
-  import { awaitedMerges, patchTimeline } from "@app/lib/patchTimeline";
+  import {
+    adoptableMerges,
+    awaitedMerges,
+    patchTimeline,
+  } from "@app/lib/patchTimeline";
   import { revisionRange } from "@app/lib/revisionCompare";
   import {
     groupCommitsByAuthor,
@@ -604,6 +608,38 @@
       expandedRevisionRuns,
     }),
   );
+  const adoptable = $derived(
+    merge === undefined
+      ? adoptableMerges(
+          activity,
+          repoDelegates.map(d => d.did),
+          currentUserAuthor.did,
+        )
+      : new Map<string, { revision: string; mine: string }>(),
+  );
+  // The 1-based position of a revision, where the patch has more than one.
+  function revisionNumberOf(revisionId: string) {
+    const index = revisions.findIndex(r => r.id === revisionId);
+    return revisions.length > 1 && index !== -1 ? index + 1 : undefined;
+  }
+
+  // What the Adopt button of a merge of another delegate needs.
+  function adoptProps(op: { id: string }, author: Author) {
+    const merge = adoptable.get(op.id);
+    const theirs = revisions.find(r => r.id === merge?.revision);
+    if (!merge || !theirs) {
+      return undefined;
+    }
+    return {
+      rid,
+      patchId,
+      revisionId: theirs.id,
+      revisionNumber: revisions.indexOf(theirs) + 1,
+      head: theirs.head,
+      mineNumber: revisions.findIndex(r => r.id === merge.mine) + 1,
+      author,
+    };
+  }
   const awaited = $derived(
     merge === undefined && threshold !== undefined
       ? awaitedMerges(
@@ -1547,9 +1583,15 @@
           op={data.op}
           hideAuthor={opts.hideAuthor}
           targetBranch={data.op.type === "merge" ? targetBranch : undefined}
+          mergedRevisionNumber={data.op.type === "merge"
+            ? revisionNumberOf(data.op.revision)
+            : undefined}
           awaitedMerges={data.op.type === "merge" &&
           data.op.id === awaited?.opId
             ? awaited.count
+            : undefined}
+          adopt={data.op.type === "merge"
+            ? adoptProps(data.op, data.op.author)
             : undefined} />
       {/if}
     {:else if data.kind === "opened"}

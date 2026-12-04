@@ -24,6 +24,7 @@
     pluralize,
   } from "@app/lib/utils";
 
+  import AdoptMergeButton from "@app/components/AdoptMergeButton.svelte";
   import Icon from "@app/components/Icon.svelte";
   import Id from "@app/components/Id.svelte";
   import Markdown from "@app/components/Markdown.svelte";
@@ -39,6 +40,11 @@
     targetBranch?: string;
     // How many more delegates have to merge the patch, shown on a merge.
     awaitedMerges?: number;
+    // On a merge: the 1-based position of the revision it merged.
+    mergedRevisionNumber?: number;
+    // On a merge of another revision than the local key's: what the button
+    // that merges that revision instead needs.
+    adopt?: ComponentProps<typeof AdoptMergeButton>;
     firstRevision?: boolean;
     onViewFullReview?: () => void;
     onOpenReview?: () => void;
@@ -60,6 +66,8 @@
     hideAuthor,
     targetBranch,
     awaitedMerges,
+    mergedRevisionNumber,
+    adopt,
     firstRevision = false,
     onViewFullReview,
     onOpenReview,
@@ -245,6 +253,12 @@
   .merge-badge,
   .merge-badge :global(*) {
     color: inherit;
+  }
+  /* On the blue of the merge, the button keeps the canvas behind it and the
+     primary text colour. */
+  .merge-badge .adopt,
+  .merge-badge .adopt :global(*) {
+    color: var(--color-text-primary);
   }
   .merge-badge .merge-awaited {
     color: var(--color-text-secondary);
@@ -571,7 +585,11 @@
     <div class="wrapper">
       {#if !hideAuthor}<NodeId {...authorForNodeId(op.author)} />{/if}
       <div class="summary-line">
-        <span class="txt-body-m-medium">merged patch</span>
+        <span class="txt-body-m-medium">
+          {mergedRevisionNumber
+            ? `merged revision r${mergedRevisionNumber}`
+            : "merged patch"}
+        </span>
         {#if targetBranch}
           into
           <span class="merge-target">
@@ -587,6 +605,9 @@
         {/if}
       </div>
       <div class="meta">
+        {#if adopt}
+          <span class="adopt"><AdoptMergeButton {...adopt} /></span>
+        {/if}
         <Id id={op.revision} clipboard={op.revision} label="revision ID" />
         <div class="timestamp" title={absoluteTimestamp(op.timestamp)}>
           {formatTimestamp(op.timestamp)}

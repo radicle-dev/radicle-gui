@@ -88,6 +88,32 @@ function latestMerges(
   return latest;
 }
 
+/// For a patch that is not merged: the merges of other delegates that `did`
+/// can adopt, by operation id, with the revision each merged and the one that
+/// `did` merged. Only the latest merge of each delegate counts, and only where
+/// it is of another revision than that of `did`.
+export function adoptableMerges(
+  activity: Operation<Action>[],
+  delegates: string[],
+  did: string,
+): Map<string, { revision: string; mine: string }> {
+  const latest = latestMerges(activity, delegates);
+  const mine = latest.get(did);
+  const adoptable = new Map<string, { revision: string; mine: string }>();
+  if (mine === undefined) {
+    return adoptable;
+  }
+  for (const [author, merge] of latest) {
+    if (author !== did && merge.revision !== mine.revision) {
+      adoptable.set(merge.opId, {
+        revision: merge.revision,
+        mine: mine.revision,
+      });
+    }
+  }
+  return adoptable;
+}
+
 /// The revision that `did` merged last, if any: a later merge replaces an
 /// earlier one.
 export function mergedRevision(
