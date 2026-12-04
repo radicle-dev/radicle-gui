@@ -584,6 +584,18 @@
     selectedRevisionId = revId;
   }
 
+  // Shows the changes of a revision on the Changes tab.
+  function viewChanges(revisionId: string, from?: string) {
+    // Only a view switch takes the pending pair, so one set on the Changes tab
+    // would wait for a later, unrelated switch.
+    if (patchView !== "changes") {
+      pendingRevisionId = revisionId;
+      pendingCompareFrom = from;
+    }
+    selectedRevisionId = revisionId;
+    setView("changes");
+  }
+
   // The revision picker row that was right-clicked, for its compare menu.
   let revisionContextMenu:
     { x: number; y: number; target: HTMLElement; revId: string } | undefined =
@@ -953,6 +965,174 @@
   }
 </style>
 
+{#snippet revisionList(onpick: (revisionId: string) => void)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div
+    style:border="1px solid var(--color-border-subtle)"
+    style:border-radius="var(--border-radius-sm)"
+    style:background-color="var(--color-surface-canvas)"
+    style:width="max-content"
+    style:max-width="min(48rem, 90vw)"
+    onclick={e => {
+      if (columnMenuEl && !e.composedPath().includes(columnMenuEl)) {
+        columnMenuOpen = false;
+      }
+    }}>
+    <div class="revision-sort">
+      <span class="revision-sort-label">Sort by</span>
+      <Button
+        variant="ghost"
+        active
+        title={listSettings.sortDesc ? "Newest first" : "Oldest first"}
+        onclick={() => revisionListSettings.toggle("sortDesc")}>
+        Date
+        <Icon name={listSettings.sortDesc ? "arrow-down" : "arrow-up"} />
+      </Button>
+      <span class="revision-sort-label">Group by</span>
+      <Button
+        variant={listSettings.groupByAuthor ? "ghost" : "naked"}
+        active={listSettings.groupByAuthor}
+        title={listSettings.groupByAuthor
+          ? "Show revisions in one list"
+          : "Bucket revisions per author, patch author first"}
+        onclick={() => revisionListSettings.toggle("groupByAuthor")}>
+        Author
+      </Button>
+      <span class="revision-columns" bind:this={columnMenuEl}>
+        <Button
+          variant="naked"
+          active={columnMenuOpen}
+          title="Choose which columns are shown"
+          styleHeight="1.75rem"
+          styleWidth="1.75rem"
+          stylePadding="0"
+          styleJustifyContent="center"
+          onclick={() => (columnMenuOpen = !columnMenuOpen)}>
+          <Icon name="ellipsis-vertical" />
+        </Button>
+        {#if columnMenuOpen}
+          <div class="column-menu">
+            <DropdownListItem
+              selected={listSettings.showNumber}
+              styleGap="0.5rem"
+              onclick={() => revisionListSettings.toggle("showNumber")}>
+              <Icon name={listSettings.showNumber ? "eye" : "eye-slash"} />
+              Revision number
+            </DropdownListItem>
+            <DropdownListItem
+              selected={listSettings.showStats}
+              styleGap="0.5rem"
+              onclick={() => revisionListSettings.toggle("showStats")}>
+              <Icon name={listSettings.showStats ? "eye" : "eye-slash"} />
+              Changed lines
+            </DropdownListItem>
+            <DropdownListItem
+              selected={listSettings.showReviewers}
+              styleGap="0.5rem"
+              onclick={() => revisionListSettings.toggle("showReviewers")}>
+              <Icon name={listSettings.showReviewers ? "eye" : "eye-slash"} />
+              Reviewers
+            </DropdownListItem>
+          </div>
+        {/if}
+      </span>
+    </div>
+    {#if listSettings.showReviewers}
+      <span
+        bind:this={reviewProbeEl}
+        class="revision-reviews revision-reviews-probe"
+        aria-hidden="true">
+        <ReviewSummary
+          borderless
+          reviews={widestReviewRow
+            ? revisionReviewEntries(widestReviewRow)
+            : []} />
+        {#if anyRevisionHasDraft}
+          <ReviewProgressChip nid={config.publicKey} />
+        {/if}
+      </span>
+    {/if}
+    <DropdownList items={dropdownRevisions}>
+      {#snippet item(rev)}
+        {@const title = revisionTitle(rev)}
+        {@const commitCount = commitCountsByRevisionId[rev.id]}
+        <DropdownListItem
+          selected={rev.id === selectedRevision.id}
+          styleGap="0.5rem"
+          onclick={() => onpick(rev.id)}
+          oncontextmenu={event => {
+            event.preventDefault();
+            revisionContextMenu = {
+              x: event.clientX,
+              y: event.clientY,
+              target: event.currentTarget as HTMLElement,
+              revId: rev.id,
+            };
+          }}>
+          {#if listSettings.showNumber}
+            <span class="revision-number">
+              r{revisionNumberById[rev.id]}
+            </span>
+          {/if}
+          <Icon name="revision" />
+          <span class="txt-id">
+            {rev.id.substring(0, 7)}
+          </span>
+          <span class="revision-date" title={absoluteTimestamp(rev.timestamp)}>
+            {formatTimestamp(rev.timestamp)}
+          </span>
+          <span class="revision-title" class:empty={title === undefined}>
+            {title ?? "No description"}
+          </span>
+          <span class="revision-author">
+            <NodeId {...authorForNodeId(rev.author)} />
+          </span>
+          <!-- Rendered even while the count is still
+               loading so the column keeps its width
+               and the rows stay aligned. -->
+          <span class="revision-commits-meta">
+            {#if commitCount !== undefined}
+              <Icon name="commit" />
+              {commitCount}
+            {/if}
+          </span>
+          {#if listSettings.showStats}
+            {@const stats = statsByRevisionId[rev.id]}
+            <!-- Reserved while the stats load, so the
+                 columns beside it stay put. -->
+            <span class="revision-stats">
+              {#if stats}
+                <span class="stats-insertions">
+                  +{stats.insertions}
+                </span>
+                <span class="stats-deletions">
+                  -{stats.deletions}
+                </span>
+              {:else}
+                <span class="stats-loading" title="Counting changed lines…">
+                  <Spinner />
+                </span>
+              {/if}
+            </span>
+          {/if}
+          {#if listSettings.showReviewers}
+            <span
+              class="revision-reviews"
+              style:flex="0 0 {reviewColumnWidth}px"
+              style:margin-left={reviewColumnWidth > 0 ? "1rem" : "0"}>
+              <ReviewSummary borderless reviews={revisionReviewEntries(rev)} />
+              {#if draftRevisionIds.includes(rev.id)}
+                <ReviewProgressChip nid={config.publicKey} />
+              {/if}
+            </span>
+          {/if}
+        </DropdownListItem>
+      {/snippet}
+    </DropdownList>
+  </div>
+{/snippet}
+
 <Layout>
   <div class="page">
     <Topbar>
@@ -1280,205 +1460,10 @@
                   </Button>
                 {/snippet}
                 {#snippet popover()}
-                  <!-- svelte-ignore a11y_no_static_element_interactions -->
-                  <!-- svelte-ignore a11y_click_events_have_key_events -->
-                  <div
-                    style:border="1px solid var(--color-border-subtle)"
-                    style:border-radius="var(--border-radius-sm)"
-                    style:background-color="var(--color-surface-canvas)"
-                    style:width="max-content"
-                    style:max-width="min(48rem, 90vw)"
-                    onclick={e => {
-                      if (
-                        columnMenuEl &&
-                        !e.composedPath().includes(columnMenuEl)
-                      ) {
-                        columnMenuOpen = false;
-                      }
-                    }}>
-                    <div class="revision-sort">
-                      <span class="revision-sort-label">Sort by</span>
-                      <Button
-                        variant="ghost"
-                        active
-                        title={listSettings.sortDesc
-                          ? "Newest first"
-                          : "Oldest first"}
-                        onclick={() => revisionListSettings.toggle("sortDesc")}>
-                        Date
-                        <Icon
-                          name={listSettings.sortDesc
-                            ? "arrow-down"
-                            : "arrow-up"} />
-                      </Button>
-                      <span class="revision-sort-label">Group by</span>
-                      <Button
-                        variant={listSettings.groupByAuthor ? "ghost" : "naked"}
-                        active={listSettings.groupByAuthor}
-                        title={listSettings.groupByAuthor
-                          ? "Show revisions in one list"
-                          : "Bucket revisions per author, patch author first"}
-                        onclick={() =>
-                          revisionListSettings.toggle("groupByAuthor")}>
-                        Author
-                      </Button>
-                      <span class="revision-columns" bind:this={columnMenuEl}>
-                        <Button
-                          variant="naked"
-                          active={columnMenuOpen}
-                          title="Choose which columns are shown"
-                          styleHeight="1.75rem"
-                          styleWidth="1.75rem"
-                          stylePadding="0"
-                          styleJustifyContent="center"
-                          onclick={() => (columnMenuOpen = !columnMenuOpen)}>
-                          <Icon name="ellipsis-vertical" />
-                        </Button>
-                        {#if columnMenuOpen}
-                          <div class="column-menu">
-                            <DropdownListItem
-                              selected={listSettings.showNumber}
-                              styleGap="0.5rem"
-                              onclick={() =>
-                                revisionListSettings.toggle("showNumber")}>
-                              <Icon
-                                name={listSettings.showNumber
-                                  ? "eye"
-                                  : "eye-slash"} />
-                              Revision number
-                            </DropdownListItem>
-                            <DropdownListItem
-                              selected={listSettings.showStats}
-                              styleGap="0.5rem"
-                              onclick={() =>
-                                revisionListSettings.toggle("showStats")}>
-                              <Icon
-                                name={listSettings.showStats
-                                  ? "eye"
-                                  : "eye-slash"} />
-                              Changed lines
-                            </DropdownListItem>
-                            <DropdownListItem
-                              selected={listSettings.showReviewers}
-                              styleGap="0.5rem"
-                              onclick={() =>
-                                revisionListSettings.toggle("showReviewers")}>
-                              <Icon
-                                name={listSettings.showReviewers
-                                  ? "eye"
-                                  : "eye-slash"} />
-                              Reviewers
-                            </DropdownListItem>
-                          </div>
-                        {/if}
-                      </span>
-                    </div>
-                    {#if listSettings.showReviewers}
-                      <span
-                        bind:this={reviewProbeEl}
-                        class="revision-reviews revision-reviews-probe"
-                        aria-hidden="true">
-                        <ReviewSummary
-                          borderless
-                          reviews={widestReviewRow
-                            ? revisionReviewEntries(widestReviewRow)
-                            : []} />
-                        {#if anyRevisionHasDraft}
-                          <ReviewProgressChip nid={config.publicKey} />
-                        {/if}
-                      </span>
-                    {/if}
-                    <DropdownList items={dropdownRevisions}>
-                      {#snippet item(rev)}
-                        {@const title = revisionTitle(rev)}
-                        {@const commitCount = commitCountsByRevisionId[rev.id]}
-                        <DropdownListItem
-                          selected={rev.id === selectedRevision.id}
-                          styleGap="0.5rem"
-                          onclick={() => {
-                            void selectRevision(rev.id);
-                            closeFocused();
-                          }}
-                          oncontextmenu={event => {
-                            event.preventDefault();
-                            revisionContextMenu = {
-                              x: event.clientX,
-                              y: event.clientY,
-                              target: event.currentTarget as HTMLElement,
-                              revId: rev.id,
-                            };
-                          }}>
-                          {#if listSettings.showNumber}
-                            <span class="revision-number">
-                              r{revisionNumberById[rev.id]}
-                            </span>
-                          {/if}
-                          <Icon name="revision" />
-                          <span class="txt-id">
-                            {rev.id.substring(0, 7)}
-                          </span>
-                          <span
-                            class="revision-date"
-                            title={absoluteTimestamp(rev.timestamp)}>
-                            {formatTimestamp(rev.timestamp)}
-                          </span>
-                          <span
-                            class="revision-title"
-                            class:empty={title === undefined}>
-                            {title ?? "No description"}
-                          </span>
-                          <span class="revision-author">
-                            <NodeId {...authorForNodeId(rev.author)} />
-                          </span>
-                          <!-- Rendered even while the count is still
-                               loading so the column keeps its width
-                               and the rows stay aligned. -->
-                          <span class="revision-commits-meta">
-                            {#if commitCount !== undefined}
-                              <Icon name="commit" />
-                              {commitCount}
-                            {/if}
-                          </span>
-                          {#if listSettings.showStats}
-                            {@const stats = statsByRevisionId[rev.id]}
-                            <!-- Reserved while the stats load, so the
-                                 columns beside it stay put. -->
-                            <span class="revision-stats">
-                              {#if stats}
-                                <span class="stats-insertions">
-                                  +{stats.insertions}
-                                </span>
-                                <span class="stats-deletions">
-                                  -{stats.deletions}
-                                </span>
-                              {:else}
-                                <span
-                                  class="stats-loading"
-                                  title="Counting changed lines…">
-                                  <Spinner />
-                                </span>
-                              {/if}
-                            </span>
-                          {/if}
-                          {#if listSettings.showReviewers}
-                            <span
-                              class="revision-reviews"
-                              style:flex="0 0 {reviewColumnWidth}px"
-                              style:margin-left={reviewColumnWidth > 0
-                                ? "1rem"
-                                : "0"}>
-                              <ReviewSummary
-                                borderless
-                                reviews={revisionReviewEntries(rev)} />
-                              {#if draftRevisionIds.includes(rev.id)}
-                                <ReviewProgressChip nid={config.publicKey} />
-                              {/if}
-                            </span>
-                          {/if}
-                        </DropdownListItem>
-                      {/snippet}
-                    </DropdownList>
-                  </div>
+                  {@render revisionList(revisionId => {
+                    void selectRevision(revisionId);
+                    closeFocused();
+                  })}
                 {/snippet}
               </Popover>
             {/if}
@@ -1513,16 +1498,7 @@
         draftReviewId={ownDraftReview?.id}
         {draftRevisionIds}
         hiddenCommentSources={[...hiddenCommentSources]}
-        onViewChanges={(revisionId, from) => {
-          // Only a view switch takes the pending pair, so one set on the
-          // Changes tab would wait for a later, unrelated switch.
-          if (patchView !== "changes") {
-            pendingRevisionId = revisionId;
-            pendingCompareFrom = from;
-          }
-          selectedRevisionId = revisionId;
-          setView("changes");
-        }}
+        onViewChanges={viewChanges}
         merge={patch.state.status === "merged" ? patch.state : undefined}
         threshold={repo.threshold}
         chrome={patchHeader}
