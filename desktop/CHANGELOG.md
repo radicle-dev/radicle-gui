@@ -1,3 +1,30 @@
+### 0.20.0
+
+**Features**
+
+- Delegates can now merge patches by fast-forward from the patch view, without a
+  working copy
+- Added a Rebase action to the patch view that publishes a rebased revision when
+  the patch is behind its target and the changes don't overlap
+- The branch selector now marks a canonical branch whose delegates have
+  diverged, and hovering the label shows each delegate's head with options to
+  adopt it or reset onto it
+- Patches now list each delegate's merge, and with a threshold above one,
+  delegates can co-sign a merge or switch to the revision another delegate
+  merged
+- Inbox statuses now update live
+
+**Bug fixes**
+
+- Removing a stale artifact location no longer unseeds the artifact from your
+  node
+- Mention titles in task lists are no longer cut off
+
+**Shout-out to our contributors 🙏✨**
+
+- [2color](https://radicle.network/nodes/iris.radicle.network/users/did:key:z6MktwkohCx8aHZ1QCjVZUiLmX92oPZFxRiFZkbq32Tk5Tkm)
+- [yorgos](https://radicle.network/nodes/iris.radicle.network/users/did:key:z6MkrnXJWPndzPBxpBUaE3L3BnMeWpaQdT1V1FvkoCPFSFS3)
+
 ### 0.19.0
 
 **Features**
