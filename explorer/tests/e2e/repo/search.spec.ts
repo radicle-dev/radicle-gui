@@ -62,6 +62,21 @@ test("search issues by text", async ({ page, peer }) => {
   await expect(page.getByText("No issues match")).toBeVisible();
 });
 
+test("search matches are highlighted in the list", async ({ page, peer }) => {
+  const rid = await repoWithTwoIssues(peer, "issue-search-highlight");
+  await page.goto(`${peer.uiUrl()}/${rid}/issues`);
+
+  const search = await openSearch(page);
+  await search.fill("crash");
+
+  await expect(page.locator(".issue-teaser mark")).toHaveText("Crash");
+
+  await search.fill("segfaults");
+  await expect(page.locator(".issue-teaser .match-context mark")).toHaveText(
+    "segfaults",
+  );
+});
+
 test("filter issues by one of two authors", async ({
   page,
   peer,
