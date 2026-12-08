@@ -1,9 +1,9 @@
 use std::sync::OnceLock;
 
-use tracing::dispatcher::Dispatch;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::{Layered, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::util::{SubscriberInitExt as _, TryInitError};
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
 pub const LOG_FORMAT_VAR: &str = "RADICLE_HTTPD_LOG_FORMAT";
@@ -41,8 +41,10 @@ pub fn format() -> LogFormat {
     *FORMAT.get_or_init(LogFormat::from_env)
 }
 
-pub fn init() -> Result<(), tracing::subscriber::SetGlobalDefaultError> {
-    tracing::dispatcher::set_global_default(Dispatch::new(subscriber()))
+/// Install the global subscriber. It also receives `log` records, which
+/// dependencies such as radicle-artifact emit.
+pub fn init() -> Result<(), TryInitError> {
+    subscriber().try_init()
 }
 
 pub fn subscriber() -> impl tracing::Subscriber {
