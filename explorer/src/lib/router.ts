@@ -145,7 +145,7 @@ window.addEventListener("popstate", event => {
 const loadExecutor = mutexExecutor.create();
 
 async function navigate(
-  action: "push" | "replace",
+  action: "push" | "replace" | "replaceUrl",
   newRoute: Route,
   // Optional URL fragment to preserve, so links like `/glossary#delegate`
   // land on the right section. `routeToPath` builds only the path, so the
@@ -179,13 +179,17 @@ async function navigate(
       "",
       path,
     );
-  } else if (action === "replace") {
+  } else {
     let key = readScrollKey(window.history.state);
     if (key === undefined) {
       nextScrollKey += 1;
       key = nextScrollKey;
     }
-    window.history.replaceState({ route: newRoute, scrollKey: key }, "");
+    window.history.replaceState(
+      { route: newRoute, scrollKey: key },
+      "",
+      action === "replaceUrl" ? path : undefined,
+    );
   }
   currentUrl = new URL(window.location.href);
   const currentLoadedRoute = get(activeRouteStore);
@@ -339,6 +343,12 @@ export async function push(newRoute: Route): Promise<void> {
 
 export async function replace(newRoute: Route): Promise<void> {
   await navigate("replace", newRoute);
+}
+
+// Like `replace`, and also writes the route's path to the address bar, for a
+// view that changes its own URL without adding a history entry.
+export async function replaceUrl(newRoute: Route): Promise<void> {
+  await navigate("replaceUrl", newRoute);
 }
 
 // Return a copy of `route` with any baseUrl-bearing field replaced by

@@ -54,8 +54,13 @@
   SQLite path
 - **Release search**: `GET /repos/{rid}/releases/search?q=` searches one repo's
   releases by title, tag text, artifact name, URL or participant DID, and takes
-  `scope` and `showRedacted` like the list (index-backed, with a storage-walk
-  fallback in SQLite mode)
+  `scope` and `showRedacted` like the list. Meilisearch mode only: a sqlite-mode
+  node answers `501 Not Implemented`
+- **Issue and patch search**: new `GET /repos/{rid}/issues/search?q=` and
+  `GET /repos/{rid}/patches/search?q=` search one repo's issues or patches by
+  title, description, comments and participant DIDs, with the same
+  `status`/`page`/`perPage` parameters as the list routes. Meilisearch mode
+  only: a sqlite-mode node answers `501 Not Implemented`
 
 ### radicle-search
 

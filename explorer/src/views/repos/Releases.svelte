@@ -3,10 +3,12 @@
   import type { RepoNode } from "./router";
 
   import { HttpdClient } from "@http-client";
-  import { releasesQuery } from "./router";
+  import { fetchReleasesPage } from "./router";
+  import { replaceUrl } from "@app/lib/router";
   import { baseUrlToString } from "@app/lib/utils";
 
   import Button from "@app/components/Button.svelte";
+  import CobSearch from "./CobSearch.svelte";
   import ErrorMessage from "@app/components/ErrorMessage.svelte";
   import Icon from "@app/components/Icon.svelte";
   import Layout from "./Layout.svelte";
@@ -26,6 +28,8 @@
   export let scope: ReleaseScope;
   export let showFilters: boolean;
   export let node: RepoNode;
+  export let q: string | undefined = undefined;
+  export let searchAvailable: boolean;
 
   let loading = false;
   let page = 0;
@@ -53,10 +57,13 @@
     // doesn't leave a gap behind on retry.
     const next = page + 1;
     try {
-      const response = await api.repo.getReleasesPage(
+      const response = await fetchReleasesPage(
+        api,
         repo.rid,
-        repo.delegates,
-        releasesQuery(scope, next),
+        Promise.resolve(repo.delegates),
+        scope,
+        q,
+        next,
       );
       allReleases = [...allReleases, ...response.releases];
       morePages = response.morePages;
@@ -68,6 +75,16 @@
     }
   }
 
+  function search(event: CustomEvent<string | undefined>) {
+    void replaceUrl({
+      resource: "repo.releases",
+      repo: repoId,
+      node: baseUrl,
+      scope,
+      q: event.detail,
+    });
+  }
+
   // The count for the current filter isn't in repo metadata, so offer "More"
   // while the last page came back full; a short page means we've reached the
   // end.
@@ -77,6 +94,7 @@
 <style>
   .header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem;
     padding: 1rem;
@@ -140,52 +158,66 @@
     </Link>
   </svelte:fragment>
   <svelte:fragment slot="header">
-    {#if showFilters}
+    {#if showFilters || searchAvailable}
       <div class="header">
-        <Link
-          route={{ resource: "repo.releases", repo: repoId, node: baseUrl }}>
-          <Button
-            let:hover
-            variant={scope === "trusted" ? "gray" : "background"}>
-            <Icon name="badge" />
-            <div class="title-counter">
-              Delegates
-              {#if counts}
-                <span
-                  class="counter"
-                  class:selected={scope === "trusted"}
-                  class:hover={hover && scope !== "trusted"}>
-                  {counts.delegate}
-                </span>
-              {/if}
-            </div>
-          </Button>
-        </Link>
-        <Link
-          route={{
-            resource: "repo.releases",
-            repo: repoId,
-            node: baseUrl,
-            scope: "untrusted",
-          }}>
-          <Button
-            let:hover
-            title="Non-delegates"
-            variant={scope === "untrusted" ? "gray" : "background"}>
-            <Icon name="avatar-incognito" />
-            <div class="title-counter">
-              Others
-              {#if counts}
-                <span
-                  class="counter"
-                  class:selected={scope === "untrusted"}
-                  class:hover={hover && scope !== "untrusted"}>
-                  {counts.other}
-                </span>
-              {/if}
-            </div>
-          </Button>
-        </Link>
+        {#if showFilters}
+          <Link
+            route={{
+              resource: "repo.releases",
+              repo: repoId,
+              node: baseUrl,
+              q,
+            }}>
+            <Button
+              let:hover
+              variant={scope === "trusted" ? "gray" : "background"}>
+              <Icon name="badge" />
+              <div class="title-counter">
+                Delegates
+                {#if counts}
+                  <span
+                    class="counter"
+                    class:selected={scope === "trusted"}
+                    class:hover={hover && scope !== "trusted"}>
+                    {counts.delegate}
+                  </span>
+                {/if}
+              </div>
+            </Button>
+          </Link>
+          <Link
+            route={{
+              resource: "repo.releases",
+              repo: repoId,
+              node: baseUrl,
+              scope: "untrusted",
+              q,
+            }}>
+            <Button
+              let:hover
+              title="Non-delegates"
+              variant={scope === "untrusted" ? "gray" : "background"}>
+              <Icon name="avatar-incognito" />
+              <div class="title-counter">
+                Others
+                {#if counts}
+                  <span
+                    class="counter"
+                    class:selected={scope === "untrusted"}
+                    class:hover={hover && scope !== "untrusted"}>
+                    {counts.other}
+                  </span>
+                {/if}
+              </div>
+            </Button>
+          </Link>
+        {/if}
+        {#if searchAvailable}
+          <CobSearch
+            value={q}
+            placeholder="Search releases…"
+            on:search={search} />
+        {/if}
       </div>
     {/if}
     {#if scope === "untrusted"}
@@ -218,11 +250,13 @@
     <div class="placeholder">
       <Placeholder
         iconName="parcel"
-        caption={!showFilters
-          ? "No releases"
-          : scope === "trusted"
-            ? "No releases by delegates"
-            : "No releases by others"} />
+        caption={q
+          ? "No releases match"
+          : !showFilters
+            ? "No releases"
+            : scope === "trusted"
+              ? "No releases by delegates"
+              : "No releases by others"} />
     </div>
   {/if}
 

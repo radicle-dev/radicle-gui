@@ -49,6 +49,78 @@ export const PATCHES_PER_PAGE = 10;
 export const ISSUES_PER_PAGE = 10;
 export const RELEASES_PER_PAGE = 30;
 
+export function patchesSearch(
+  status: PatchState["status"],
+  q: string | undefined,
+): string {
+  const params = new URLSearchParams({ status });
+  if (q) {
+    params.set("q", q);
+  }
+  return params.toString();
+}
+
+export function fetchIssuesPage(
+  api: HttpdClient,
+  rid: string,
+  status: IssueState["status"],
+  q: string | undefined,
+  page: number,
+): Promise<Issue[]> {
+  const query = { status, page, perPage: ISSUES_PER_PAGE };
+  return q
+    ? api.repo.searchIssues(rid, { ...query, q })
+    : api.repo.getAllIssues(rid, query);
+}
+
+export function fetchPatchesPage(
+  api: HttpdClient,
+  rid: string,
+  status: PatchState["status"],
+  q: string | undefined,
+  page: number,
+): Promise<Patch[]> {
+  const query = { status, page, perPage: PATCHES_PER_PAGE };
+  return q
+    ? api.repo.searchPatches(rid, { ...query, q })
+    : api.repo.getAllPatches(rid, query);
+}
+
+// A page of releases in one author scope, searched when there is a query.
+// Only an httpd that serves from Meilisearch has the search route, so it needs
+// none of the shims `getReleasesPage` applies for older nodes.
+export function fetchReleasesPage(
+  api: HttpdClient,
+  rid: string,
+  delegates: Promise<Repo["delegates"]>,
+  scope: ReleaseScope,
+  q: string | undefined,
+  page: number,
+): Promise<{ releases: Release[]; morePages: boolean }> {
+  const query = releasesQuery(scope, page);
+  return q
+    ? api.repo.searchReleases(rid, { ...query, q }).then(releases => ({
+        releases,
+        morePages: releases.length === query.perPage,
+      }))
+    : api.repo.getReleasesPage(rid, delegates, query);
+}
+
+function searchQuery(params: URLSearchParams): string | undefined {
+  const q = params.get("q")?.trim();
+  return q ? q : undefined;
+}
+
+function whenSearchable<T>(
+  searchAvailable: Promise<boolean>,
+  q: string | undefined,
+  fetchPage: (q: string | undefined) => Promise<T>,
+): Promise<T> {
+  return q
+    ? searchAvailable.then(available => fetchPage(available ? q : undefined))
+    : fetchPage(undefined);
+}
+
 export function peerHasBranches(peer: PeerRefs): boolean {
   return Object.keys(peer.refs).some(name => name.startsWith(REFS_HEADS));
 }
@@ -109,6 +181,7 @@ interface RepoIssuesRoute {
   node: BaseUrl;
   repo: string;
   status?: "open" | "closed";
+  q?: string;
 }
 
 interface RepoReleasesRoute {
@@ -116,6 +189,7 @@ interface RepoReleasesRoute {
   node: BaseUrl;
   repo: string;
   scope?: ReleaseScope;
+  q?: string;
 }
 
 interface RepoReleaseRoute {
@@ -258,6 +332,8 @@ export type RepoLoadedRoute =
         repoId: string;
         issues: Issue[];
         status: IssueState["status"];
+        q: string | undefined;
+        searchAvailable: boolean;
         node: RepoNode;
       };
     }
@@ -269,6 +345,8 @@ export type RepoLoadedRoute =
         repoId: string;
         patches: Patch[];
         status: PatchState["status"];
+        q: string | undefined;
+        searchAvailable: boolean;
         node: RepoNode;
       };
     }
@@ -295,6 +373,8 @@ export type RepoLoadedRoute =
         lastPageFull: boolean;
         scope: ReleaseScope;
         showFilters: boolean;
+        q: string | undefined;
+        searchAvailable: boolean;
         node: RepoNode;
       };
     }
@@ -434,15 +514,16 @@ async function loadPatchesView(
   const api = new HttpdClient(route.node);
   const searchParams = new URLSearchParams(route.search || "");
   const status = (searchParams.get("status") as PatchState["status"]) || "open";
+  const nodePromise = getRepoNode(api);
+  const searchAvailablePromise = nodePromise.then(node => node.search);
 
-  const [repo, patches, node] = await Promise.all([
+  const [repo, patches, node, searchAvailable] = await Promise.all([
     api.repo.getByRid(route.repo),
-    api.repo.getAllPatches(route.repo, {
-      status,
-      page: 0,
-      perPage: PATCHES_PER_PAGE,
-    }),
-    getRepoNode(api),
+    whenSearchable(searchAvailablePromise, searchQuery(searchParams), q =>
+      fetchPatchesPage(api, route.repo, status, q, 0),
+    ),
+    nodePromise,
+    searchAvailablePromise,
   ]);
 
   return {
@@ -452,6 +533,8 @@ async function loadPatchesView(
       repoId: route.repo,
       patches,
       status,
+      q: searchAvailable ? searchQuery(searchParams) : undefined,
+      searchAvailable,
       repo,
       node: resolveRepoNode(node, repo),
     },
@@ -463,15 +546,16 @@ async function loadIssuesView(
 ): Promise<RepoLoadedRoute> {
   const api = new HttpdClient(route.node);
   const status = route.status || "open";
+  const nodePromise = getRepoNode(api);
+  const searchAvailablePromise = nodePromise.then(node => node.search);
 
-  const [repo, issues, node] = await Promise.all([
+  const [repo, issues, node, searchAvailable] = await Promise.all([
     api.repo.getByRid(route.repo),
-    api.repo.getAllIssues(route.repo, {
-      status,
-      page: 0,
-      perPage: ISSUES_PER_PAGE,
-    }),
-    getRepoNode(api),
+    whenSearchable(searchAvailablePromise, route.q, q =>
+      fetchIssuesPage(api, route.repo, status, q, 0),
+    ),
+    nodePromise,
+    searchAvailablePromise,
   ]);
 
   return {
@@ -481,6 +565,8 @@ async function loadIssuesView(
       repoId: route.repo,
       issues,
       status,
+      q: searchAvailable ? route.q : undefined,
+      searchAvailable,
       repo,
       node: resolveRepoNode(node, repo),
     },
@@ -514,6 +600,7 @@ export type RepoNode = {
   id: string;
   avatarUrl: string | undefined;
   releases: boolean;
+  search: boolean;
 };
 
 // The node as `/info` reports it. A feature is undefined on httpd without its
@@ -525,7 +612,12 @@ type RepoNodeInfo = Omit<RepoNode, "releases"> & {
 // `/info` carries the node and its release support in one request.
 async function getRepoNode(api: HttpdClient): Promise<RepoNodeInfo> {
   const { node, httpd } = await api.getInfo();
-  return { id: node.id, avatarUrl: node.avatarUrl, releases: httpd.releases };
+  return {
+    id: node.id,
+    avatarUrl: node.avatarUrl,
+    releases: httpd.releases,
+    search: httpd.source === "meilisearch",
+  };
 }
 
 function resolveRepoNode(node: RepoNodeInfo, repo: Repo): RepoNode {
@@ -562,28 +654,34 @@ async function loadReleasesView(
   // failed fetch is a node without releases or a real error.
   const repoPromise = api.repo.getByRid(route.repo);
   const nodePromise = getRepoNode(api);
-  const [repo, pageResult, showFilters, node] = await Promise.all([
-    repoPromise,
-    api.repo
-      .getReleasesPage(
-        route.repo,
-        repoPromise.then(repo => repo.delegates),
-        releasesQuery(scope, 0),
-      )
-      .then(
+  const searchAvailablePromise = nodePromise.then(node => node.search);
+  const [repo, pageResult, showFilters, node, searchAvailable] =
+    await Promise.all([
+      repoPromise,
+      whenSearchable(searchAvailablePromise, route.q, q =>
+        fetchReleasesPage(
+          api,
+          route.repo,
+          repoPromise.then(repo => repo.delegates),
+          scope,
+          q,
+          0,
+        ),
+      ).then(
         page => ({ page }),
         (error: unknown) => ({ error }),
       ),
-    // Others is one click away whenever it holds releases, and Delegates is
-    // one click back from it.
-    scope === "untrusted" ||
-      Promise.all([repoPromise, nodePromise]).then(
-        ([repo, node]) =>
-          releasesSupported(node.releases, repo) &&
-          api.repo.hasOtherReleases(repo, RELEASES_PER_PAGE),
-      ),
-    nodePromise,
-  ]);
+      // Others is one click away whenever it holds releases, and Delegates is
+      // one click back from it.
+      scope === "untrusted" ||
+        Promise.all([repoPromise, nodePromise]).then(
+          ([repo, node]) =>
+            releasesSupported(node.releases, repo) &&
+            api.repo.hasOtherReleases(repo, RELEASES_PER_PAGE),
+        ),
+      nodePromise,
+      searchAvailablePromise,
+    ]);
 
   if (!releasesSupported(node.releases, repo)) {
     return releasesNotSupported(route.node);
@@ -602,6 +700,8 @@ async function loadReleasesView(
       lastPageFull: page.morePages,
       scope,
       showFilters,
+      q: searchAvailable ? route.q : undefined,
+      searchAvailable,
       repo,
       node: resolveRepoNode(node, repo),
     },
@@ -1133,9 +1233,8 @@ export function resolveRepoRoute(
         issue: issueOrAction,
       };
     } else {
-      const rawStatus = new URLSearchParams(sanitizeQueryString(urlSearch)).get(
-        "status",
-      );
+      const searchParams = new URLSearchParams(sanitizeQueryString(urlSearch));
+      const rawStatus = searchParams.get("status");
       let status: "open" | "closed" | undefined;
       if (rawStatus === "open" || rawStatus === "closed") {
         status = rawStatus;
@@ -1145,17 +1244,16 @@ export function resolveRepoRoute(
         node,
         repo,
         status,
+        q: searchQuery(searchParams),
       };
     }
   } else if (content === "patches") {
     return resolvePatchesRoute(node, repo, segments, urlSearch);
   } else if (content === "releases") {
     const release = segments.shift();
+    const searchParams = new URLSearchParams(sanitizeQueryString(urlSearch));
     const scope =
-      new URLSearchParams(sanitizeQueryString(urlSearch)).get("scope") ===
-      "untrusted"
-        ? "untrusted"
-        : undefined;
+      searchParams.get("scope") === "untrusted" ? "untrusted" : undefined;
     if (release) {
       return {
         resource: "repo.release",
@@ -1170,6 +1268,7 @@ export function resolveRepoRoute(
         node,
         repo,
         scope,
+        q: searchQuery(searchParams),
       };
     }
   } else {
@@ -1279,6 +1378,9 @@ export function repoRouteToPath(route: RepoRoute): string {
     if (route.status) {
       searchParams.set("status", route.status);
     }
+    if (route.q) {
+      searchParams.set("q", route.q);
+    }
     if (searchParams.size > 0) {
       url += `?${searchParams}`;
     }
@@ -1295,8 +1397,15 @@ export function repoRouteToPath(route: RepoRoute): string {
     return patchRouteToPath(route);
   } else if (route.resource === "repo.releases") {
     let url = [...pathSegments, "releases"].join("/");
+    const searchParams = new URLSearchParams();
     if (route.scope === "untrusted") {
-      url += "?scope=untrusted";
+      searchParams.set("scope", "untrusted");
+    }
+    if (route.q) {
+      searchParams.set("q", route.q);
+    }
+    if (searchParams.size > 0) {
+      url += `?${searchParams}`;
     }
     return url;
   } else if (route.resource === "repo.release") {

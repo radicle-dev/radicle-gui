@@ -181,8 +181,8 @@ fails or times out, httpd transparently falls back to the storage walk. In
 the backend recovers. A repo in storage that has no document in the `repos`
 index (not seeded or not yet indexed) returns 404. Text search covers the first
 10,000 results: in `meilisearch` mode a request that reaches past them returns
-400, and in `sqlite` mode it falls back to the storage walk. Listings are not
-limited.
+400, and in `sqlite` mode repo search falls back to the storage walk. Listings
+are not limited.
 
 ## Migrating from a custom `RADICLE_SEARCH_INDEX_NAME`
 

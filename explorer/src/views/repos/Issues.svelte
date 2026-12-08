@@ -3,10 +3,12 @@
   import type { RepoNode } from "./router";
 
   import { HttpdClient } from "@http-client";
-  import { ISSUES_PER_PAGE } from "./router";
+  import { ISSUES_PER_PAGE, fetchIssuesPage } from "./router";
+  import { replaceUrl } from "@app/lib/router";
   import { baseUrlToString, hasMorePages } from "@app/lib/utils";
 
   import Button from "@app/components/Button.svelte";
+  import CobSearch from "./CobSearch.svelte";
   import ErrorMessage from "@app/components/ErrorMessage.svelte";
   import Icon from "@app/components/Icon.svelte";
   import IssueTeaser from "@app/views/repos/Issue/IssueTeaser.svelte";
@@ -23,6 +25,8 @@
   export let repoId: string;
   export let status: IssueState["status"];
   export let node: RepoNode;
+  export let q: string | undefined = undefined;
+  export let searchAvailable: boolean;
 
   let loading = false;
   let page = 0;
@@ -41,11 +45,7 @@
     loading = true;
     page += 1;
     try {
-      const response = await api.repo.getAllIssues(repo.rid, {
-        status,
-        page,
-        perPage: ISSUES_PER_PAGE,
-      });
+      const response = await fetchIssuesPage(api, repo.rid, status, q, page);
       allIssues = [...allIssues, ...response];
     } catch (e) {
       error = e;
@@ -54,6 +54,21 @@
     }
   }
 
+  function search(event: CustomEvent<string | undefined>) {
+    void replaceUrl({
+      resource: "repo.issues",
+      repo: repoId,
+      node: baseUrl,
+      status,
+      q: event.detail,
+    });
+  }
+
+  $: totalForStatus = repo.cobs?.issues?.[status];
+  $: showEmpty = q
+    ? allIssues.length === 0 && !loading && !error
+    : totalForStatus === 0;
+
   $: showMoreButton =
     !loading &&
     !error &&
@@ -61,13 +76,15 @@
       allIssues.length,
       page + 1,
       ISSUES_PER_PAGE,
-      repo.cobs?.issues?.[status],
+      q ? undefined : totalForStatus,
     );
 </script>
 
 <style>
   .header {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 0.25rem;
     padding: 1rem;
     border-bottom: 1px solid var(--color-border-subtle);
@@ -128,6 +145,7 @@
         repo: repoId,
         node: baseUrl,
         status: "open",
+        q,
       }}>
       <Button variant={status === "open" ? "gray" : "background"}>
         <Icon name="issue" />
@@ -147,6 +165,7 @@
         repo: repoId,
         node: baseUrl,
         status: "closed",
+        q,
       }}>
       <Button variant={status === "closed" ? "gray" : "background"}>
         <Icon name="issue-closed" />
@@ -160,6 +179,9 @@
         </div>
       </Button>
     </Link>
+    {#if searchAvailable}
+      <CobSearch value={q} placeholder="Search issues…" on:search={search} />
+    {/if}
   </div>
 
   <List items={allIssues}>
@@ -174,9 +196,11 @@
       {error} />
   {/if}
 
-  {#if repo.cobs?.issues?.[status] === 0}
+  {#if showEmpty}
     <div class="placeholder">
-      <Placeholder iconName="issue" caption={`No ${status} issues`} />
+      <Placeholder
+        iconName="issue"
+        caption={q ? "No issues match" : `No ${status} issues`} />
     </div>
   {/if}
 
