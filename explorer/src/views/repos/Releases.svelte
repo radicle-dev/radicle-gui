@@ -49,6 +49,11 @@
   // Without counts per scope, the segments go without counters.
   $: counts = repo.cobs?.releases;
 
+  $: showSearch =
+    searchAvailable &&
+    (Boolean(q) ||
+      (counts ? counts.delegate + counts.other > 0 : allReleases.length > 0));
+
   const api = new HttpdClient(baseUrl);
 
   async function loadReleases(): Promise<void> {
@@ -158,7 +163,7 @@
     </Link>
   </svelte:fragment>
   <svelte:fragment slot="header">
-    {#if showFilters || searchAvailable}
+    {#if showFilters || showSearch}
       <div class="header">
         {#if showFilters}
           <Link
@@ -212,7 +217,7 @@
             </Button>
           </Link>
         {/if}
-        {#if searchAvailable}
+        {#if showSearch}
           <CobSearch
             value={q}
             placeholder="Search releases…"

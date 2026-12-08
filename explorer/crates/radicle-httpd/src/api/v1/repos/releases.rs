@@ -18,7 +18,7 @@ use crate::api;
 use crate::api::error::Error;
 use crate::api::json::Author;
 use crate::api::query::{
-    ReleaseScope, ReleasesQuery, ReleasesSearchQuery, MAX_PER_PAGE, MAX_QUERY_LEN,
+    search_query, ReleaseScope, ReleasesQuery, ReleasesSearchQuery, MAX_PER_PAGE,
 };
 use crate::api::Context;
 use crate::axum_extra::{Path, Query};
@@ -290,11 +290,7 @@ pub async fn search_handler(
         return Err(Error::SearchNotSupported);
     }
     let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-    let q: String =
-        qs.q.unwrap_or_default()
-            .chars()
-            .take(MAX_QUERY_LEN)
-            .collect();
+    let q = search_query(qs.q);
     let page = qs.page.unwrap_or(0);
     let per_page = qs.per_page.unwrap_or(DEFAULT_PER_PAGE).min(MAX_PER_PAGE);
     let view = view_from(qs.scope, None, qs.show_redacted);

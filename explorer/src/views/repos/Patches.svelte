@@ -1,19 +1,24 @@
 <script lang="ts">
   import type { BaseUrl, Patch, PatchState, Repo } from "@http-client";
-  import type { RepoNode } from "./router";
+  import type { CobFilters, RepoNode } from "./router";
 
   import { HttpdClient } from "@http-client";
 
-  import { PATCHES_PER_PAGE, fetchPatchesPage, patchesSearch } from "./router";
+  import {
+    PATCHES_PER_PAGE,
+    fetchPatchesPage,
+    hasCobFilters,
+    patchesSearch,
+  } from "./router";
   import { replaceUrl } from "@app/lib/router";
   import { baseUrlToString, hasMorePages } from "@app/lib/utils";
 
   import Button from "@app/components/Button.svelte";
-  import CobSearch from "./CobSearch.svelte";
   import ErrorMessage from "@app/components/ErrorMessage.svelte";
   import Icon from "@app/components/Icon.svelte";
   import Layout from "./Layout.svelte";
   import Link from "@app/components/Link.svelte";
+  import ListSearch from "./ListSearch.svelte";
   import List from "@app/components/List.svelte";
   import Loading from "@app/components/Loading.svelte";
   import PatchTeaser from "./Patch/PatchTeaser.svelte";
@@ -26,10 +31,11 @@
   export let repoId: string;
   export let status: PatchState["status"];
   export let node: RepoNode;
-  export let q: string | undefined = undefined;
+  export let filters: CobFilters;
   export let searchAvailable: boolean;
 
   let loading = false;
+  let searchOpen = false;
   let page = 0;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let error: any;
@@ -46,7 +52,13 @@
     loading = true;
     page += 1;
     try {
-      const response = await fetchPatchesPage(api, repo.rid, status, q, page);
+      const response = await fetchPatchesPage(
+        api,
+        repo.rid,
+        status,
+        filters,
+        page,
+      );
       allPatches = [...allPatches, ...response];
     } catch (e) {
       error = e;
@@ -55,7 +67,7 @@
     }
   }
 
-  function search(event: CustomEvent<string | undefined>) {
+  function changeFilters(event: CustomEvent<CobFilters>) {
     void replaceUrl({
       resource: "repo.patches",
       repo: repoId,
@@ -65,7 +77,11 @@
   }
 
   $: totalForStatus = repo.cobs?.patches?.[status];
-  $: showEmpty = q
+  // Without counts, go by what the page loaded.
+  $: hasPatches = repo.cobs?.patches
+    ? Object.values(repo.cobs.patches).some(count => count > 0)
+    : allPatches.length > 0;
+  $: showEmpty = hasCobFilters(filters)
     ? allPatches.length === 0 && !loading && !error
     : totalForStatus === 0;
 
@@ -76,7 +92,7 @@
       allPatches.length,
       page + 1,
       PATCHES_PER_PAGE,
-      q ? undefined : totalForStatus,
+      hasCobFilters(filters) ? undefined : totalForStatus,
     );
 </script>
 
@@ -123,6 +139,9 @@
     .placeholder {
       height: calc(100vh - 10rem);
     }
+    .header.searching > :global(a) {
+      display: none;
+    }
     .title-counter:not(.active) {
       display: none;
     }
@@ -141,13 +160,13 @@
       Patches
     </Link>
   </svelte:fragment>
-  <div slot="header" class="header">
+  <div slot="header" class="header" class:searching={searchOpen}>
     <Link
       route={{
         resource: "repo.patches",
         repo: repoId,
         node: baseUrl,
-        search: patchesSearch("open", q),
+        search: patchesSearch("open", filters),
       }}>
       <Button variant={status === "open" ? "gray" : "background"}>
         <Icon name="patch" />
@@ -166,7 +185,7 @@
         resource: "repo.patches",
         repo: repoId,
         node: baseUrl,
-        search: patchesSearch("draft", q),
+        search: patchesSearch("draft", filters),
       }}>
       <Button variant={status === "draft" ? "gray" : "background"}>
         <Icon name="patch-draft" />
@@ -185,7 +204,7 @@
         resource: "repo.patches",
         repo: repoId,
         node: baseUrl,
-        search: patchesSearch("archived", q),
+        search: patchesSearch("archived", filters),
       }}>
       <Button variant={status === "archived" ? "gray" : "background"}>
         <Icon name="patch-archived" />
@@ -204,7 +223,7 @@
         resource: "repo.patches",
         repo: repoId,
         node: baseUrl,
-        search: patchesSearch("merged", q),
+        search: patchesSearch("merged", filters),
       }}>
       <Button variant={status === "merged" ? "gray" : "background"}>
         <Icon name="patch-merged" />
@@ -218,8 +237,16 @@
         </div>
       </Button>
     </Link>
-    {#if searchAvailable}
-      <CobSearch value={q} placeholder="Search patches…" on:search={search} />
+    {#if searchAvailable && (hasPatches || hasCobFilters(filters))}
+      <ListSearch
+        bind:expanded={searchOpen}
+        {baseUrl}
+        rid={repo.rid}
+        delegates={repo.delegates}
+        kind="patches"
+        {filters}
+        placeholder="Search, or filter with author: assignee: label:"
+        on:change={changeFilters} />
     {/if}
   </div>
 
@@ -239,7 +266,9 @@
     <div class="placeholder">
       <Placeholder
         iconName="patch"
-        caption={q ? "No patches match" : `No ${status} patches`} />
+        caption={hasCobFilters(filters)
+          ? "No patches match"
+          : `No ${status} patches`} />
     </div>
   {/if}
 

@@ -61,6 +61,10 @@
   title, description, comments and participant DIDs, with the same
   `status`/`page`/`perPage` parameters as the list routes. Meilisearch mode
   only: a sqlite-mode node answers `501 Not Implemented`
+- **Issue and patch filters**: `GET /repos/{rid}/issues/search` and
+  `/patches/search` accept `author`, `assignee` (`did:key:…` or a bare node id)
+  and `label`; radicle-search indexes `authorDid`, `assigneeDids` and `labels`
+  on issue and patch documents
 
 ### radicle-search
 

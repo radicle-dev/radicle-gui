@@ -1,19 +1,19 @@
 <script lang="ts">
   import type { BaseUrl, Issue, IssueState, Repo } from "@http-client";
-  import type { RepoNode } from "./router";
+  import type { CobFilters, RepoNode } from "./router";
 
   import { HttpdClient } from "@http-client";
-  import { ISSUES_PER_PAGE, fetchIssuesPage } from "./router";
+  import { ISSUES_PER_PAGE, fetchIssuesPage, hasCobFilters } from "./router";
   import { replaceUrl } from "@app/lib/router";
   import { baseUrlToString, hasMorePages } from "@app/lib/utils";
 
   import Button from "@app/components/Button.svelte";
-  import CobSearch from "./CobSearch.svelte";
   import ErrorMessage from "@app/components/ErrorMessage.svelte";
   import Icon from "@app/components/Icon.svelte";
   import IssueTeaser from "@app/views/repos/Issue/IssueTeaser.svelte";
   import Layout from "./Layout.svelte";
   import Link from "@app/components/Link.svelte";
+  import ListSearch from "./ListSearch.svelte";
   import List from "@app/components/List.svelte";
   import Loading from "@app/components/Loading.svelte";
   import Placeholder from "@app/components/Placeholder.svelte";
@@ -25,10 +25,11 @@
   export let repoId: string;
   export let status: IssueState["status"];
   export let node: RepoNode;
-  export let q: string | undefined = undefined;
+  export let filters: CobFilters;
   export let searchAvailable: boolean;
 
   let loading = false;
+  let searchOpen = false;
   let page = 0;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let error: any;
@@ -45,7 +46,13 @@
     loading = true;
     page += 1;
     try {
-      const response = await fetchIssuesPage(api, repo.rid, status, q, page);
+      const response = await fetchIssuesPage(
+        api,
+        repo.rid,
+        status,
+        filters,
+        page,
+      );
       allIssues = [...allIssues, ...response];
     } catch (e) {
       error = e;
@@ -54,18 +61,22 @@
     }
   }
 
-  function search(event: CustomEvent<string | undefined>) {
+  function changeFilters(event: CustomEvent<CobFilters>) {
     void replaceUrl({
       resource: "repo.issues",
       repo: repoId,
       node: baseUrl,
       status,
-      q: event.detail,
+      ...event.detail,
     });
   }
 
   $: totalForStatus = repo.cobs?.issues?.[status];
-  $: showEmpty = q
+  // Without counts, go by what the page loaded.
+  $: hasIssues = repo.cobs?.issues
+    ? Object.values(repo.cobs.issues).some(count => count > 0)
+    : allIssues.length > 0;
+  $: showEmpty = hasCobFilters(filters)
     ? allIssues.length === 0 && !loading && !error
     : totalForStatus === 0;
 
@@ -76,7 +87,7 @@
       allIssues.length,
       page + 1,
       ISSUES_PER_PAGE,
-      q ? undefined : totalForStatus,
+      hasCobFilters(filters) ? undefined : totalForStatus,
     );
 </script>
 
@@ -123,6 +134,9 @@
     .placeholder {
       height: calc(100vh - 10rem);
     }
+    .header.searching > :global(a) {
+      display: none;
+    }
   }
 </style>
 
@@ -138,14 +152,14 @@
       Issues
     </Link>
   </svelte:fragment>
-  <div slot="header" class="header">
+  <div slot="header" class="header" class:searching={searchOpen}>
     <Link
       route={{
         resource: "repo.issues",
         repo: repoId,
         node: baseUrl,
         status: "open",
-        q,
+        ...filters,
       }}>
       <Button variant={status === "open" ? "gray" : "background"}>
         <Icon name="issue" />
@@ -165,7 +179,7 @@
         repo: repoId,
         node: baseUrl,
         status: "closed",
-        q,
+        ...filters,
       }}>
       <Button variant={status === "closed" ? "gray" : "background"}>
         <Icon name="issue-closed" />
@@ -179,8 +193,16 @@
         </div>
       </Button>
     </Link>
-    {#if searchAvailable}
-      <CobSearch value={q} placeholder="Search issues…" on:search={search} />
+    {#if searchAvailable && (hasIssues || hasCobFilters(filters))}
+      <ListSearch
+        bind:expanded={searchOpen}
+        {baseUrl}
+        rid={repo.rid}
+        delegates={repo.delegates}
+        kind="issues"
+        {filters}
+        placeholder="Search, or filter with author: assignee: label:"
+        on:change={changeFilters} />
     {/if}
   </div>
 
@@ -200,7 +222,9 @@
     <div class="placeholder">
       <Placeholder
         iconName="issue"
-        caption={q ? "No issues match" : `No ${status} issues`} />
+        caption={hasCobFilters(filters)
+          ? "No issues match"
+          : `No ${status} issues`} />
     </div>
   {/if}
 
