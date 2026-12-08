@@ -65,6 +65,11 @@
   `/patches/search` accept `author`, `assignee` (`did:key:…` or a bare node id)
   and `label`; radicle-search indexes `authorDid`, `assigneeDids` and `labels`
   on issue and patch documents
+- **Search-result highlighting**: the issue, patch and release search routes add
+  an optional `matches` object to each result, carrying the matched runs of the
+  title and one line of matching context from the description, a comment, the
+  tag name or an artifact name. Meilisearch does the marking and cropping; list
+  routes are unchanged
 
 ### radicle-search
 

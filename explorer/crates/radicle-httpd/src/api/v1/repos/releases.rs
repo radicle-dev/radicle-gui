@@ -12,7 +12,7 @@ use radicle::node::AliasStore;
 use radicle_artifact::trust::{Scope, Trust};
 use radicle_artifact::{cache_db_path, Artifact, Cid, Filters, Release, ReleaseId, Releases};
 use radicle_search::index::release;
-use radicle_search::query::ReleaseView;
+use radicle_search::query::{Hit, ReleaseView};
 
 use crate::api;
 use crate::api::error::Error;
@@ -158,13 +158,13 @@ fn from_doc(doc: &release::Document) -> Result<(ReleaseId, Release), Error> {
 async fn serialize_docs(
     ctx: &Context,
     rid: RepoId,
-    docs: Vec<release::Document>,
+    hits: Vec<Hit<release::Document>>,
     view: Option<ReleaseView>,
 ) -> Result<Vec<Value>, Error> {
     let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
     let nids = api::unique_nids(
-        docs.iter()
-            .flat_map(|d| d.dids.iter().map(|did| *did.as_key())),
+        hits.iter()
+            .flat_map(|h| h.doc.dids.iter().map(|did| *did.as_key())),
     );
     let aliases = backend.get_aliases(&nids).await?;
     let delegates: BTreeSet<Did> = {
@@ -175,21 +175,44 @@ async fn serialize_docs(
         })
         .await?
     };
-    Ok(docs
+    Ok(hits
         .into_iter()
-        .filter_map(|d| {
-            let (id, release) = from_doc(&d).ok()?;
+        .filter_map(|h| {
+            let (id, release) = from_doc(&h.doc).ok()?;
             let text = release::Text {
-                title: d.title,
-                tag_name: d.tag_name,
-                description: d.description,
+                title: h.doc.title.clone(),
+                tag_name: h.doc.tag_name.clone(),
+                description: h.doc.description.clone(),
             };
             let filters = view.map(|view| listed_filters(filters(view, &delegates)));
-            Some(release_json(
-                id, &release, text, &aliases, &delegates, filters,
-            ))
+            let mut value = release_json(id, &release, text, &aliases, &delegates, filters);
+            insert_matches(&mut value, &release, filters, h.formatted.as_ref());
+            Some(value)
         })
         .collect())
+}
+
+/// Add the search matches of a release to its JSON. A match in the name of an
+/// artifact that `filters` hides is left out, like the artifact itself.
+fn insert_matches(
+    value: &mut Value,
+    release: &Release,
+    filters: Option<Filters>,
+    formatted: Option<&radicle_search::query::Formatted>,
+) {
+    use crate::api::json::matches;
+
+    let shown = |field: &str, text: &str| {
+        field != "artifactNames"
+            || release.artifacts().values().any(|artifact| {
+                artifact.name() == text && filters.is_none_or(|f| f.shows_artifact(artifact))
+            })
+    };
+    let found =
+        formatted.and_then(|f| matches::matches_json_where(f, matches::Kind::Release, shown));
+    if let (Some(found), Some(object)) = (found, value.as_object_mut()) {
+        object.insert("matches".to_string(), found);
+    }
 }
 
 /// Get repo releases list, newest first.
@@ -223,7 +246,14 @@ pub async fn list_handler(
         crate::Source::Meilisearch => {
             let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
             let docs = backend.list_releases(rid, view, offset, per_page).await?;
-            serialize_docs(&ctx, rid, docs, Some(view)).await?
+            let hits = docs
+                .into_iter()
+                .map(|doc| Hit {
+                    doc,
+                    formatted: None,
+                })
+                .collect();
+            serialize_docs(&ctx, rid, hits, Some(view)).await?
         }
         crate::Source::Sqlite => storage_releases(ctx, rid, view, offset, per_page).await?,
     };
@@ -247,7 +277,11 @@ pub async fn get_handler(
                 .await?
                 .ok_or(Error::NotFound)?;
             from_doc(&doc)?;
-            let mut releases = serialize_docs(&ctx, rid, vec![doc], None).await?;
+            let hit = Hit {
+                doc,
+                formatted: None,
+            };
+            let mut releases = serialize_docs(&ctx, rid, vec![hit], None).await?;
             releases.pop().ok_or(Error::NotFound)?
         }
         crate::Source::Sqlite => {
@@ -879,6 +913,25 @@ mod routes {
 
         let response = get(&app, format!("/repos/{RID}/releases/search?q=windows")).await;
         assert_eq!(response.json().await, json!([]));
+    }
+
+    #[tokio::test]
+    async fn test_releases_search_returns_match_segments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
+        let app = app(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/releases/search?q=folder")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.json().await;
+        assert_eq!(body[0]["id"], json!(ids[0]));
+        assert_eq!(
+            body[0]["matches"]["title"],
+            json!([
+                { "text": "Add another ", "match": false },
+                { "text": "folder", "match": true },
+            ])
+        );
     }
 
     #[tokio::test]
