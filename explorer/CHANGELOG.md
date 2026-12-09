@@ -39,28 +39,21 @@
 - **Concurrent diff limit**: At most 4 commit, diff and diff stats requests
   compute diffs at the same time. Others wait up to 10 seconds, then get a 503
   with `Retry-After`
-- **Meilisearch source mode**: `RADICLE_HTTPD_SOURCE=meilisearch` serves all
-  derived data (listings, search, issues, patches, aliases, policies, inventory,
-  stats) from the seven Meilisearch indexes radicle-search publishes; SQLite is
-  never opened. Default remains `sqlite` (unchanged behavior). `/info` reports
-  the active source (`httpd.source`). Text search covers the first 10,000
-  results in this mode: a request that reaches past them gets a 400. Listings
-  have no such limit
 - **Breaking (config)**: `RADICLE_SEARCH_INDEX_NAME` is replaced by
   `RADICLE_SEARCH_INDEX_PREFIX` in both radicle-search and radicle-httpd
-- **Releases in Meilisearch mode**: the release counts, `/repos/{rid}/releases`
-  and `/repos/{rid}/releases/{id}` are served from the `releases` index in
-  Meilisearch mode, under the same `scope` and `showRedacted` rules as the
-  SQLite path
 - **Release search**: `GET /repos/{rid}/releases/search?q=` searches one repo's
   releases by title, tag text, artifact name, URL or participant DID, and takes
-  `scope` and `showRedacted` like the list. Meilisearch mode only: a sqlite-mode
-  node answers `501 Not Implemented`
+  `scope` and `showRedacted` like the list
 - **Issue and patch search**: new `GET /repos/{rid}/issues/search?q=` and
   `GET /repos/{rid}/patches/search?q=` search one repo's issues or patches by
   title, description, comments and participant DIDs, with the same
-  `status`/`page`/`perPage` parameters as the list routes. Meilisearch mode
-  only: a sqlite-mode node answers `501 Not Implemented`
+  `status`/`page`/`perPage` parameters as the list routes
+- **Search needs the index**: issue, patch and release search query the
+  Meilisearch index that radicle-search publishes, then load each hit from the
+  node's cob and release caches. Without `RADICLE_SEARCH_URL` these routes
+  answer `501 Not Implemented`, and `/info` reports `httpd.cobSearch: true` when
+  they are available. A search that reaches past the first 10,000 results gets a
+  400
 - **Issue and patch filters**: `GET /repos/{rid}/issues/search` and
   `/patches/search` accept `author`, `assignee` (`did:key:…` or a bare node id)
   and `label`; radicle-search indexes `authorDid`, `assigneeDids` and `labels`
@@ -83,8 +76,8 @@
   `cobs.releases`
 - **Repos without a project payload**: radicle-search indexes a public repo
   without a `xyz.radicle.project` payload, leaving out its name, description and
-  default branch, so a Meilisearch-mode httpd lists and serves it like SQLite
-  mode does
+  default branch, so httpd's index-backed activity and seeding sorts list it
+  like the storage walk does
 
 ## radicle-httpd + radicle-search 0.31.0
 

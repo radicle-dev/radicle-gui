@@ -1,12 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { PeerManager, RadiclePeer } from "@tests/support/peerManager";
-import type { Repo } from "@http-client";
-import type { Release } from "@http-client/lib/repo/release.js";
 
 import * as Fs from "node:fs/promises";
 import * as Path from "node:path";
-import waitOn from "wait-on";
-import { e2eSource } from "@tests/support/support.js";
 
 import { defaultConfig, gitOptions } from "@tests/support/fixtures.js";
 
@@ -66,14 +62,6 @@ export async function createRepo(
   const { stdout: rid } = await peer.rad(["inspect"], {
     cwd: repoFolder,
   });
-
-  if (e2eSource === "meilisearch") {
-    const { hostname, port } = peer.httpdBaseUrl;
-    await waitOn({
-      resources: [`http-get://${hostname}:${port}/api/v1/repos/${rid}`],
-      timeout: 10_000,
-    });
-  }
 
   return { rid, repoFolder, defaultBranch };
 }
@@ -213,87 +201,27 @@ export async function registerArtifact(
   return JSON.parse(stdout);
 }
 
-type RepoMeta = NonNullable<
-  NonNullable<Repo["payloads"]["xyz.radicle.project"]>["meta"]
->;
-
-export async function waitForRepoMeta(
+// Wait until the search index holds `count` open issues or patches, or
+// `count` delegate releases, of a repo. The index catches up with the node
+// some time after a write, so a search right after it can miss the write.
+export async function waitForSearchHits(
   peer: RadiclePeer,
   rid: string,
-  predicate: (meta: RepoMeta) => boolean,
-  timeoutMs = 10_000,
+  kind: "issues" | "patches" | "releases",
+  count: number,
+  timeoutMs = 20_000,
 ): Promise<void> {
-  if (e2eSource !== "meilisearch") {
-    return;
-  }
   const { hostname, port } = peer.httpdBaseUrl;
-  const url = `http://${hostname}:${port}/api/v1/repos/${rid}`;
+  const url = `http://${hostname}:${port}/api/v1/repos/${rid}/${kind}/search?perPage=50`;
   const deadline = Date.now() + timeoutMs;
 
   while (true) {
     const response = await fetch(url).catch(() => undefined);
-    if (response?.ok) {
-      const repo = await response.json();
-      const meta = repo.payloads?.["xyz.radicle.project"]?.meta as
-        RepoMeta | undefined;
-      if (meta && predicate(meta)) {
-        return;
-      }
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for ${rid} meta at ${url}`);
-    }
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-}
-
-export async function waitForNodeAgent(
-  peer: RadiclePeer,
-  timeoutMs = 10_000,
-): Promise<void> {
-  if (e2eSource !== "meilisearch") {
-    return;
-  }
-  const { hostname, port } = peer.httpdBaseUrl;
-  const url = `http://${hostname}:${port}/api/v1/node`;
-  const deadline = Date.now() + timeoutMs;
-
-  while (true) {
-    const response = await fetch(url).catch(() => undefined);
-    if (response?.ok && (await response.json()).agent) {
+    if (response?.ok && (await response.json()).length === count) {
       return;
     }
     if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for the node agent at ${url}`);
-    }
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-}
-
-export async function waitForRelease(
-  peer: RadiclePeer,
-  rid: string,
-  releaseId: string,
-  predicate: (release: Release) => boolean,
-  timeoutMs = 10_000,
-): Promise<void> {
-  if (e2eSource !== "meilisearch") {
-    return;
-  }
-  const { hostname, port } = peer.httpdBaseUrl;
-  const url = `http://${hostname}:${port}/api/v1/repos/${rid}/releases/${releaseId}`;
-  const deadline = Date.now() + timeoutMs;
-
-  while (true) {
-    const response = await fetch(url).catch(() => undefined);
-    if (response?.ok) {
-      const release = (await response.json()) as Release;
-      if (predicate(release)) {
-        return;
-      }
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for release ${releaseId} at ${url}`);
+      throw new Error(`Timed out waiting for ${count} ${kind} at ${url}`);
     }
     await new Promise(resolve => setTimeout(resolve, 100));
   }

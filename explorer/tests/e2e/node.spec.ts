@@ -5,7 +5,6 @@ import {
   sourceBrowsingRid,
   test,
 } from "@tests/support/fixtures.js";
-import { waitForNodeAgent } from "@tests/support/repo.js";
 
 test("node metadata", async ({ page, peerManager }) => {
   const peer = await peerManager.createPeer({
@@ -20,7 +19,6 @@ test("node metadata", async ({ page, peerManager }) => {
     },
   });
   await peer.startHttpd();
-  await waitForNodeAgent(peer);
 
   await page.goto(peer.uiUrl());
 

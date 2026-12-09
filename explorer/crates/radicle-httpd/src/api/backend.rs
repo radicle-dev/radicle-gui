@@ -1,9 +1,7 @@
-use std::collections::HashMap;
-
-use radicle::identity::{Did, RepoId};
-use radicle::node::policy::{SeedPolicy, SeedingPolicy};
-use radicle::node::{Alias, NodeId};
-use radicle_search::index::{cob, node, release, repo};
+use radicle::identity::RepoId;
+#[cfg(test)]
+use radicle_search::index::repo;
+use radicle_search::index::{cob, release};
 use radicle_search::query::{
     CobFilter, CobKind, Hit, ReleaseView, SearchClient, SearchError, SortField,
 };
@@ -48,69 +46,6 @@ impl Backend {
         }
     }
 
-    pub async fn get_repo_doc(&self, rid: RepoId) -> Result<Option<repo::Document>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_repo_doc(rid).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f.repos.iter().find(|d| d.rid == rid).cloned()),
-        }
-    }
-
-    pub async fn get_repo_docs(&self, rids: &[RepoId]) -> Result<Vec<repo::Document>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_repo_docs(rids).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f
-                .repos
-                .iter()
-                .filter(|d| rids.contains(&d.rid))
-                .cloned()
-                .collect()),
-        }
-    }
-
-    pub async fn get_node(&self, nid: &NodeId) -> Result<Option<node::Document>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_node(nid).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f.nodes.iter().find(|d| d.nid == *nid).cloned()),
-        }
-    }
-
-    pub async fn get_aliases(
-        &self,
-        nids: &[NodeId],
-    ) -> Result<HashMap<NodeId, Alias>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_aliases(nids).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f
-                .nodes
-                .iter()
-                .filter(|d| nids.contains(&d.nid))
-                .filter_map(|d| {
-                    let alias = d.alias.as_ref()?.parse::<Alias>().ok()?;
-                    Some((d.nid, alias))
-                })
-                .collect()),
-        }
-    }
-
-    pub async fn list_cobs(
-        &self,
-        kind: CobKind,
-        rid: RepoId,
-        state: Option<&str>,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<cob::Document>, SearchError> {
-        match self {
-            Self::Meili(c) => c.list_cobs(kind, rid, state, offset, limit).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f.list_cobs(kind, rid, state, offset, limit)),
-        }
-    }
-
     pub async fn search_cobs(
         &self,
         kind: CobKind,
@@ -129,55 +64,6 @@ impl Backend {
                 }
                 Ok(f.search_cobs(kind, rid, q, filter, offset, limit))
             }
-        }
-    }
-
-    pub async fn get_cob(
-        &self,
-        kind: CobKind,
-        rid: RepoId,
-        oid: &str,
-    ) -> Result<Option<cob::Document>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_cob(kind, rid, oid).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f
-                .cobs(kind)
-                .iter()
-                .find(|d| d.rid == rid && d.cob_id == oid)
-                .cloned()),
-        }
-    }
-
-    #[cfg_attr(not(feature = "artifacts"), allow(dead_code))]
-    pub async fn list_releases(
-        &self,
-        rid: RepoId,
-        view: ReleaseView,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<release::Document>, SearchError> {
-        match self {
-            Self::Meili(c) => c.list_releases(rid, view, offset, limit).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f.list_releases(rid, view, offset, limit)),
-        }
-    }
-
-    #[cfg_attr(not(feature = "artifacts"), allow(dead_code))]
-    pub async fn get_release(
-        &self,
-        rid: RepoId,
-        oid: &str,
-    ) -> Result<Option<release::Document>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_release(rid, oid).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f
-                .releases
-                .iter()
-                .find(|d| d.rid == rid && d.cob_id == oid)
-                .cloned()),
         }
     }
 
@@ -201,59 +87,6 @@ impl Backend {
             }
         }
     }
-
-    pub async fn get_policy(&self, rid: RepoId) -> Result<Option<SeedingPolicy>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_policy(rid).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f.policies.iter().find(|(r, _)| *r == rid).map(|(_, p)| *p)),
-        }
-    }
-
-    pub async fn list_policies(&self) -> Result<Vec<SeedPolicy>, SearchError> {
-        match self {
-            Self::Meili(c) => c.list_policies().await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f
-                .policies
-                .iter()
-                .map(|(rid, policy)| SeedPolicy {
-                    rid: *rid,
-                    policy: *policy,
-                })
-                .collect()),
-        }
-    }
-
-    pub async fn get_inventory(&self, nid: &NodeId) -> Result<Option<Vec<RepoId>>, SearchError> {
-        match self {
-            Self::Meili(c) => c.get_inventory(nid).await,
-            #[cfg(test)]
-            Self::Fake(f) => Ok(f.inventory.get(nid).cloned()),
-        }
-    }
-
-    pub async fn repos_by_delegate(
-        &self,
-        did: &Did,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<RepoId>, SearchError> {
-        match self {
-            Self::Meili(c) => c.repos_by_delegate(did, offset, limit).await,
-            #[cfg(test)]
-            Self::Fake(f) => {
-                let mut rids: Vec<RepoId> = f
-                    .repos
-                    .iter()
-                    .filter(|d| d.delegates.iter().any(|del| del == did))
-                    .map(|d| d.rid)
-                    .collect();
-                rids.sort();
-                Ok(rids.into_iter().skip(offset).take(limit).collect())
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -268,9 +101,6 @@ pub(crate) mod fake {
         pub issues: Vec<cob::Document>,
         pub patches: Vec<cob::Document>,
         pub releases: Vec<release::Document>,
-        pub nodes: Vec<node::Document>,
-        pub policies: Vec<(RepoId, SeedingPolicy)>,
-        pub inventory: HashMap<NodeId, Vec<RepoId>>,
     }
 
     impl Fake {
@@ -498,6 +328,7 @@ pub(crate) mod fake {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use radicle::identity::Did;
         #[cfg(feature = "artifacts")]
         use radicle_artifact::trust::Scope;
         use std::str::FromStr;

@@ -270,7 +270,6 @@ export class RadiclePeer {
       });
 
       httpdEnv = {
-        RADICLE_HTTPD_SOURCE: "meilisearch",
         RADICLE_SEARCH_URL: meiliUrl,
         RADICLE_SEARCH_TIMEOUT_MS: "3000",
       };
@@ -291,11 +290,7 @@ export class RadiclePeer {
 
     if (meiliUrl) {
       await waitOn({
-        resources: [
-          `http-get://${meiliUrl.replace(/^http:\/\//, "")}/health`,
-          `http-get://${this.#httpdBaseUrl.hostname}:${this.#httpdBaseUrl.port}/api/v1/repos?show=all`,
-          `http-get://${this.#httpdBaseUrl.hostname}:${this.#httpdBaseUrl.port}/api/v1/stats`,
-        ],
+        resources: [`http-get://${meiliUrl.replace(/^http:\/\//, "")}/health`],
         timeout: 10_000,
       });
     }

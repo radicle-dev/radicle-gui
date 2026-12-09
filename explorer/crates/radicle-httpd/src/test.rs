@@ -97,14 +97,16 @@ pub fn seed(dir: &Path) -> Context {
     seed_with_signer(dir, profile, &signer)
 }
 
-pub fn seed_meili(dir: &Path) -> Context {
-    seed_meili_with(dir, |_fake, _doc| {})
+/// Like [`seed`], with a fake search backend that indexes the seed's issue
+/// and patch.
+pub fn seed_search(dir: &Path) -> Context {
+    seed_search_with(dir, |_fake, _doc| {})
 }
 
-/// Like [`seed_meili`], but lets the caller mutate the fake search backend
+/// Like [`seed_search`], but lets the caller mutate the fake search backend
 /// (e.g. to add extra documents via `radicle_search::index::repo::Document::new`,
 /// using the fixture's own identity doc) before it's installed on the context.
-pub fn seed_meili_with(
+pub fn seed_search_with(
     dir: &Path,
     customize: impl FnOnce(&mut crate::api::backend::fake::Fake, &radicle::identity::Doc),
 ) -> Context {
@@ -181,46 +183,16 @@ pub fn seed_meili_with(
         labels: vec![],
         cob: serde_json::to_string(&patch).unwrap(),
     };
-    let node_doc =
-        radicle_search::index::node::Document::new(nid, Some(CONTRIBUTOR_ALIAS.to_string()), None);
-
     let mut fake = Fake {
         repos: vec![repo_doc],
         issues: vec![issue_doc],
         patches: vec![patch_doc],
         releases: vec![],
-        nodes: vec![node_doc],
-        policies: vec![(
-            rid,
-            radicle::node::policy::SeedingPolicy::Allow {
-                scope: radicle::node::policy::Scope::All,
-            },
-        )],
-        inventory: std::collections::HashMap::from([(nid, vec![rid])]),
     };
     customize(&mut fake, &doc_at.doc);
 
-    delete_sqlite_files(&profile);
-    ctx.set_search_backend(crate::Source::Meilisearch, Backend::Fake(fake));
+    ctx.set_search_backend(Backend::Fake(fake));
     ctx
-}
-
-/// Remove every SQLite database from the profile so any stray read in
-/// Meilisearch mode fails loudly instead of silently using SQLite.
-pub(crate) fn delete_sqlite_files(profile: &radicle::Profile) {
-    let node_dir = profile.home.node();
-    let cobs_dir = profile.home.cobs();
-    for dir in [node_dir, cobs_dir] {
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if name.ends_with(".db") || name.contains(".db-") {
-                    std::fs::remove_file(entry.path()).ok();
-                }
-            }
-        }
-    }
 }
 
 fn seed_with_signer(dir: &Path, profile: radicle::Profile, signer: &SigningKey) -> Context {
@@ -456,7 +428,6 @@ fn seed_with_signer(dir: &Path, profile: radicle::Profile, signer: &SigningKey) 
         listen: axum_listener::DualAddr::Tcp(std::net::SocketAddr::from(([0, 0, 0, 0], 8080))),
         cache: Some(crate::DEFAULT_CACHE_SIZE),
         search: None,
-        source: crate::Source::Sqlite,
     };
 
     let web_config = crate::api::WebConfig::from_profile(&profile);
@@ -805,7 +776,6 @@ pub fn seed_merge(dir: &Path) -> MergeFixture {
         listen: axum_listener::DualAddr::Tcp(std::net::SocketAddr::from(([0, 0, 0, 0], 8080))),
         cache: Some(crate::DEFAULT_CACHE_SIZE),
         search: None,
-        source: crate::Source::Sqlite,
     };
     let web_config = crate::api::WebConfig::from_profile(&profile);
     let ctx = Context::new(Arc::new(profile), web_config, &options)
@@ -818,38 +788,6 @@ pub fn seed_merge(dir: &Path) -> MergeFixture {
         head: head.into(),
         feature: feature.into(),
     }
-}
-
-#[test]
-fn seed_meili_leaves_no_sqlite_files() {
-    let tmp = tempfile::tempdir().unwrap();
-    let ctx = seed_meili(tmp.path());
-    let home = ctx.profile().home.path().to_path_buf();
-
-    let mut db_files = Vec::new();
-    for entry in walkdir(&home) {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.ends_with(".db") || name.contains(".db-") {
-            db_files.push(entry.path().to_path_buf());
-        }
-    }
-    assert!(db_files.is_empty(), "SQLite files survive: {db_files:?}");
-}
-
-fn walkdir(dir: &Path) -> Vec<std::fs::DirEntry> {
-    let mut entries = Vec::new();
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return entries;
-    };
-    for entry in read.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            entries.extend(walkdir(&path));
-        } else {
-            entries.push(entry);
-        }
-    }
-    entries
 }
 
 pub async fn get(app: &Router, path: impl ToString) -> Response {

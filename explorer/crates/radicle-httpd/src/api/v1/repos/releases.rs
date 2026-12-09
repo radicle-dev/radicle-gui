@@ -136,62 +136,6 @@ fn listed_filters(filters: Filters<'_>) -> Filters<'_> {
     }
 }
 
-fn from_doc(doc: &release::Document) -> Result<(ReleaseId, Release), Error> {
-    let oid: Oid = doc.cob_id.parse().map_err(|e| {
-        tracing::warn!(
-            "release {} has unparsable cob id {}: {e}",
-            doc.id,
-            doc.cob_id
-        );
-        Error::SearchUnavailable
-    })?;
-    let release: Release = serde_json::from_str(&doc.cob).map_err(|e| {
-        tracing::warn!("release {} failed to deserialize: {e}", doc.id);
-        Error::SearchUnavailable
-    })?;
-    Ok((ReleaseId::from(oid), release))
-}
-
-/// Serialize release documents with aliases from the index, opening git only
-/// for the delegate set. A document whose payload does not deserialize is
-/// skipped.
-async fn serialize_docs(
-    ctx: &Context,
-    rid: RepoId,
-    hits: Vec<Hit<release::Document>>,
-    view: Option<ReleaseView>,
-) -> Result<Vec<Value>, Error> {
-    let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-    let nids = api::unique_nids(
-        hits.iter()
-            .flat_map(|h| h.doc.dids.iter().map(|did| *did.as_key())),
-    );
-    let aliases = backend.get_aliases(&nids).await?;
-    let delegates: BTreeSet<Did> = {
-        let ctx = ctx.clone();
-        api::blocking(move || {
-            let (_, doc) = ctx.repo(rid)?;
-            Ok::<_, Error>(doc.delegates().iter().copied().collect())
-        })
-        .await?
-    };
-    Ok(hits
-        .into_iter()
-        .filter_map(|h| {
-            let (id, release) = from_doc(&h.doc).ok()?;
-            let text = release::Text {
-                title: h.doc.title.clone(),
-                tag_name: h.doc.tag_name.clone(),
-                description: h.doc.description.clone(),
-            };
-            let filters = view.map(|view| listed_filters(filters(view, &delegates)));
-            let mut value = release_json(id, &release, text, &aliases, &delegates, filters);
-            insert_matches(&mut value, &release, filters, h.formatted.as_ref());
-            Some(value)
-        })
-        .collect())
-}
-
 /// Add the search matches of a release to its JSON. A match in the name of an
 /// artifact that `filters` hides is left out, like the artifact itself.
 fn insert_matches(
@@ -242,21 +186,7 @@ pub async fn list_handler(
     let view = view_from(scope, all_authors, show_redacted);
     let offset = page.saturating_mul(per_page);
 
-    let releases = match ctx.source() {
-        crate::Source::Meilisearch => {
-            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-            let docs = backend.list_releases(rid, view, offset, per_page).await?;
-            let hits = docs
-                .into_iter()
-                .map(|doc| Hit {
-                    doc,
-                    formatted: None,
-                })
-                .collect();
-            serialize_docs(&ctx, rid, hits, Some(view)).await?
-        }
-        crate::Source::Sqlite => storage_releases(ctx, rid, view, offset, per_page).await?,
-    };
+    let releases = storage_releases(ctx, rid, view, offset, per_page).await?;
 
     Ok::<_, Error>(Json(releases))
 }
@@ -269,44 +199,26 @@ pub async fn get_handler(
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
 
-    let value = match ctx.source() {
-        crate::Source::Meilisearch => {
-            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-            let doc = backend
-                .get_release(rid, &release_id.to_string())
-                .await?
-                .ok_or(Error::NotFound)?;
-            from_doc(&doc)?;
-            let hit = Hit {
-                doc,
-                formatted: None,
-            };
-            let mut releases = serialize_docs(&ctx, rid, vec![hit], None).await?;
-            releases.pop().ok_or(Error::NotFound)?
-        }
-        crate::Source::Sqlite => {
-            api::blocking(move || {
-                let (repo, _) = ctx.repo(rid)?;
-                let aliases = ctx.profile.aliases();
-                let cache = cache_db_path(ctx.profile.cobs());
-                let store = Releases::open_cached(&repo, cache)?;
-                let release = store
-                    .get(&ReleaseId::from(release_id))?
-                    .ok_or(Error::NotFound)?;
-                let text = release::text(&repo, &release);
+    let value = api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let aliases = ctx.profile.aliases();
+        let cache = cache_db_path(ctx.profile.cobs());
+        let store = Releases::open_cached(&repo, cache)?;
+        let release = store
+            .get(&ReleaseId::from(release_id))?
+            .ok_or(Error::NotFound)?;
+        let text = release::text(&repo, &release);
 
-                Ok::<_, Error>(release_json(
-                    ReleaseId::from(release_id),
-                    &release,
-                    text,
-                    &aliases,
-                    store.delegates(),
-                    None,
-                ))
-            })
-            .await?
-        }
-    };
+        Ok::<_, Error>(release_json(
+            ReleaseId::from(release_id),
+            &release,
+            text,
+            &aliases,
+            store.delegates(),
+            None,
+        ))
+    })
+    .await?;
 
     Ok::<_, Error>(Json(value))
 }
@@ -320,19 +232,67 @@ pub async fn search_handler(
     Query(qs): Query<ReleasesSearchQuery>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    if ctx.source() != crate::Source::Meilisearch {
-        return Err(Error::SearchNotSupported);
-    }
-    let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
+    let backend = ctx.search().ok_or(Error::SearchNotSupported)?.clone();
     let q = search_query(qs.q);
     let page = qs.page.unwrap_or(0);
     let per_page = qs.per_page.unwrap_or(DEFAULT_PER_PAGE).min(MAX_PER_PAGE);
     let view = view_from(qs.scope, None, qs.show_redacted);
-    let docs = backend
+    let hits = backend
         .search_releases(rid, &q, view, page.saturating_mul(per_page), per_page)
         .await?;
-    let releases = serialize_docs(&ctx, rid, docs, Some(view)).await?;
+    let releases = releases_from_hits(ctx, rid, hits, view).await?;
     Ok::<_, Error>(Json(json!(releases)))
+}
+
+/// Load the releases that search found from the release cache. A hit that
+/// the cache does not hold, or that `view` no longer shows, is left out.
+async fn releases_from_hits(
+    ctx: Context,
+    rid: RepoId,
+    hits: Vec<Hit<release::Document>>,
+    view: ReleaseView,
+) -> Result<Vec<Value>, Error> {
+    api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let aliases = ctx.profile.aliases();
+        let store = Releases::open_cached(&repo, cache_db_path(ctx.profile.cobs()))?;
+        let delegates = store.delegates();
+        let filters = filters(view, delegates);
+        let listed = listed_filters(filters);
+        let releases = hits
+            .into_iter()
+            .filter_map(|hit| {
+                let oid: Oid = match hit.doc.cob_id.parse() {
+                    Ok(oid) => oid,
+                    Err(e) => {
+                        tracing::warn!(
+                            "release {} has unparsable cob id {}: {e}",
+                            hit.doc.id,
+                            hit.doc.cob_id
+                        );
+                        return None;
+                    }
+                };
+                let id = ReleaseId::from(oid);
+                let release = match store.get(&id) {
+                    Ok(release) => release?,
+                    Err(e) => {
+                        tracing::warn!("reading release {oid} of {rid}: {e:#}");
+                        return None;
+                    }
+                };
+                if !filters.shows_release(&release) {
+                    return None;
+                }
+                let text = release::text(&repo, &release);
+                let mut value = release_json(id, &release, text, &aliases, delegates, Some(listed));
+                insert_matches(&mut value, &release, Some(listed), hit.formatted.as_ref());
+                Some(value)
+            })
+            .collect::<Vec<_>>();
+        Ok::<_, Error>(releases)
+    })
+    .await
 }
 
 /// Page the releases under `view` from the release cache, newest first.
@@ -472,124 +432,20 @@ mod routes {
         .unwrap()
     }
 
-    fn seed_meili_releases(dir: &std::path::Path, seeds: &[[u8; 32]]) -> (Context, Vec<String>) {
-        let mut ctx = crate::test::seed_meili(dir);
+    fn seed_search_releases(dir: &std::path::Path, seeds: &[[u8; 32]]) -> (Context, Vec<String>) {
+        let mut ctx = crate::test::seed_search(dir);
         let mut ids = Vec::new();
         let mut fake = match ctx.search() {
             Some(Backend::Fake(fake)) => fake.clone(),
-            _ => unreachable!("seed_meili installs a fake backend"),
+            _ => unreachable!("seed_search installs a fake backend"),
         };
         for seed in seeds {
             let (id, release) = create_release_entry(&ctx, *seed);
             fake.releases.push(release_doc(&ctx, &id, &release));
             ids.push(id.to_string());
         }
-        fake.repos[0].release_counts = Some(release::counts(&fake.releases));
-        ctx.set_search_backend(crate::Source::Meilisearch, Backend::Fake(fake));
+        ctx.set_search_backend(Backend::Fake(fake));
         (ctx, ids)
-    }
-
-    #[tokio::test]
-    async fn test_meili_releases_list_matches_sqlite_shape() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
-        let app = app(ctx);
-
-        let response = get(&app, format!("/repos/{RID}/releases")).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let mut body = response.json().await;
-        assert!(body[0]["createdAt"].as_u64().unwrap() > 0);
-        body[0]["createdAt"].take();
-
-        assert_eq!(
-            body,
-            json!([{
-                "id": ids[0],
-                "oid": HEAD,
-                "tag": null,
-                "tagName": null,
-                "title": "Add another folder",
-                "createdAt": null,
-                "creator": { "id": DID, "alias": "seed" },
-                "artifacts": [{
-                    "cid": CID,
-                    "name": "linux-amd64",
-                    "author": { "id": DID, "alias": "seed" },
-                    "locations": [
-                        { "user": { "id": DID, "alias": "seed" }, "url": LOCATION }
-                    ],
-                    "attestations": [],
-                    "redactions": [],
-                    "metadata": {},
-                }],
-            }])
-        );
-    }
-
-    #[tokio::test]
-    async fn test_meili_releases_list_applies_view_flags() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (ctx, _) = seed_meili_releases(tmp.path(), &[NON_DELEGATE_SEED]);
-        let app = app(ctx);
-
-        let response = get(&app, format!("/repos/{RID}/releases")).await;
-        assert_eq!(response.json().await, json!([]));
-
-        let response = get(&app, format!("/repos/{RID}/releases?allAuthors=true")).await;
-        assert_eq!(response.json().await.as_array().unwrap().len(), 1);
-
-        let response = get(&app, format!("/repos/{RID}/releases?scope=untrusted")).await;
-        let body = response.json().await;
-        assert_eq!(body.as_array().unwrap().len(), 1);
-        assert_eq!(body[0]["artifacts"], json!([]));
-    }
-
-    #[tokio::test]
-    async fn test_meili_release_by_id_and_not_found() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
-        let app = app(ctx);
-
-        let response = get(&app, format!("/repos/{RID}/releases/{}", ids[0])).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response.json().await;
-        assert_eq!(body["id"], json!(ids[0]));
-        assert_eq!(body["title"], json!("Add another folder"));
-        assert_eq!(body["artifacts"][0]["cid"], json!(CID));
-
-        let response = get(
-            &app,
-            format!("/repos/{RID}/releases/ffffffffffffffffffffffffffffffffffffffff"),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn test_meili_release_corrupt_doc_is_skipped_in_lists_and_503_by_id() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (mut ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED, NON_DELEGATE_SEED]);
-        let mut fake = match ctx.search() {
-            Some(Backend::Fake(fake)) => fake.clone(),
-            _ => unreachable!("seed_meili_releases installs a fake backend"),
-        };
-        fake.releases[1].cob = "not json".to_string();
-        ctx.set_search_backend(crate::Source::Meilisearch, Backend::Fake(fake));
-        let app = app(ctx);
-
-        let response = get(&app, format!("/repos/{RID}/releases?allAuthors=true")).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response.json().await;
-        let listed: Vec<&str> = body
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|release| release["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(listed, vec![ids[0].as_str()]);
-
-        let response = get(&app, format!("/repos/{RID}/releases/{}", ids[1])).await;
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
@@ -898,9 +754,9 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_meili_release_search_hits_text_and_dids() {
+    async fn test_release_search_hits_text_and_dids() {
         let tmp = tempfile::tempdir().unwrap();
-        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
+        let (ctx, ids) = seed_search_releases(tmp.path(), &[DELEGATE_SEED]);
         let app = app(ctx);
 
         for q in ["amd64", "another%20folder", "example.com", DID] {
@@ -918,7 +774,7 @@ mod routes {
     #[tokio::test]
     async fn test_releases_search_returns_match_segments() {
         let tmp = tempfile::tempdir().unwrap();
-        let (ctx, ids) = seed_meili_releases(tmp.path(), &[DELEGATE_SEED]);
+        let (ctx, ids) = seed_search_releases(tmp.path(), &[DELEGATE_SEED]);
         let app = app(ctx);
 
         let response = get(&app, format!("/repos/{RID}/releases/search?q=folder")).await;
@@ -935,9 +791,9 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_meili_release_search_respects_the_view() {
+    async fn test_release_search_respects_the_view() {
         let tmp = tempfile::tempdir().unwrap();
-        let (ctx, _) = seed_meili_releases(tmp.path(), &[NON_DELEGATE_SEED]);
+        let (ctx, _) = seed_search_releases(tmp.path(), &[NON_DELEGATE_SEED]);
         let app = app(ctx);
 
         let response = get(&app, format!("/repos/{RID}/releases/search?q=amd64")).await;
@@ -952,7 +808,7 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_sqlite_release_search_is_not_supported() {
+    async fn test_release_search_without_index_is_not_supported() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = seed(tmp.path());
         let app = app(ctx);
@@ -965,7 +821,7 @@ mod routes {
     #[tokio::test]
     async fn test_release_search_route_wins_over_release_id() {
         let tmp = tempfile::tempdir().unwrap();
-        let (ctx, _) = seed_meili_releases(tmp.path(), &[]);
+        let (ctx, _) = seed_search_releases(tmp.path(), &[]);
         let app = app(ctx);
 
         let response = get(&app, format!("/repos/{RID}/releases/search")).await;

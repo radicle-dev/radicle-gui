@@ -40,7 +40,7 @@ full run.
 SKIP_SETUP=true npm run test:e2e -- --project chromium
 ```
 
-To test against meilisearch instead of the default sqlite search backend, use
+To also test issue, patch and release search, which need Meilisearch, use
 `npm run test:e2e:meili -- --project chromium`.
 
 ## Rust backend (`crates/`)

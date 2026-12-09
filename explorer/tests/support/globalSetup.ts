@@ -14,44 +14,15 @@ import {
   useLocalHttpd,
 } from "@tests/support/support.js";
 import {
-  cobRid,
-  commitsRid,
   defaultConfig,
   createCobsFixture,
   createCommitsFixture,
   createMarkdownFixture,
   createSourceBrowsingFixture,
   gitOptions,
-  markdownRid,
-  sourceBrowsingRid,
 } from "@tests/support/fixtures.js";
-import { waitForRepoMeta } from "@tests/support/repo.js";
 import config from "@tests/support/config.js";
-import {
-  createPeerManager,
-  type RadiclePeer,
-} from "@tests/support/peerManager.js";
-
-const cobsFixtureIssueCount = 3;
-const cobsFixturePatchCount = 5;
-
-async function waitForFixturesIndexed(palm: RadiclePeer): Promise<void> {
-  await waitForRepoMeta(
-    palm,
-    cobRid,
-    meta =>
-      meta.issues.open + meta.issues.closed === cobsFixtureIssueCount &&
-      meta.patches.open +
-        meta.patches.draft +
-        meta.patches.archived +
-        meta.patches.merged ===
-        cobsFixturePatchCount,
-    30_000,
-  );
-  for (const rid of [sourceBrowsingRid, markdownRid, commitsRid]) {
-    await waitForRepoMeta(palm, rid, () => true, 30_000);
-  }
-}
+import { createPeerManager } from "@tests/support/peerManager.js";
 
 const heartwoodBinaryPath = Path.join(
   tmpDir,
@@ -202,7 +173,6 @@ export default async function globalSetup(): Promise<() => void> {
         await createCobsFixture(peerManager, palm);
         console.log("      Creating commits fixture");
         await createCommitsFixture(palm);
-        await waitForFixturesIndexed(palm);
         console.log("  🗂️  All fixtures created");
       } catch (error) {
         console.log("");

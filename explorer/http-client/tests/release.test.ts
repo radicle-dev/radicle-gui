@@ -61,7 +61,7 @@ describe("release", () => {
   );
 
   testFixture.skipIf(!useLocalHttpd)(
-    "#searchReleases(rid, { q }) answers 501 in sqlite mode",
+    "#searchReleases(rid, { q }) answers 501 without a search index",
     async ({ httpd: { api, peer } }) => {
       const { rid } = await createRepo(peer, {
         name: "release-search",

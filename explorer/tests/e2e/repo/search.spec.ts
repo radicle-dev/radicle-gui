@@ -7,14 +7,11 @@ import {
   createRepo,
   registerArtifact,
   syncFrom,
-  waitForRepoMeta,
+  waitForSearchHits,
 } from "@tests/support/repo";
 import { e2eSource } from "@tests/support/support.js";
 
-test.skip(
-  e2eSource !== "meilisearch",
-  "search is served from Meilisearch only",
-);
+test.skip(e2eSource !== "meilisearch", "search needs a Meilisearch index");
 
 async function repoWithTwoIssues(peer: RadiclePeer, name: string) {
   const { rid, repoFolder } = await createRepo(peer, { name });
@@ -37,7 +34,7 @@ async function openTwoIssues(
       { cwd: repoFolder },
     );
   }
-  await waitForRepoMeta(peer, rid, meta => meta.issues.open === 2);
+  await waitForSearchHits(peer, rid, "issues", 2);
 }
 
 async function openSearch(page: Page, kind: "issues" | "patches" = "issues") {
@@ -99,7 +96,7 @@ test("filter issues by one of two authors", async ({
     { cwd: contributorFolder },
   );
   await syncFrom(peer, repoFolder);
-  await waitForRepoMeta(peer, rid, meta => meta.issues.open === 3);
+  await waitForSearchHits(peer, rid, "issues", 3);
 
   await page.goto(`${peer.uiUrl()}/${rid}/issues`);
   await expect(page.locator(".issue-teaser")).toHaveCount(3);
@@ -140,7 +137,7 @@ test("filter issues by a label picked from the list", async ({
     ],
     { cwd: repoFolder },
   );
-  await waitForRepoMeta(peer, rid, meta => meta.issues.open === 3);
+  await waitForSearchHits(peer, rid, "issues", 3);
 
   await page.goto(`${peer.uiUrl()}/${rid}/issues`);
   await expect(page.locator(".issue-teaser")).toHaveCount(3);
@@ -188,7 +185,7 @@ test("search patches by text", async ({ page, peer }) => {
     });
     await peer.git(["push", "rad", "HEAD:refs/patches"], { cwd: repoFolder });
   }
-  await waitForRepoMeta(peer, rid, meta => meta.patches.open === 2);
+  await waitForSearchHits(peer, rid, "patches", 2);
 
   await page.goto(`${peer.uiUrl()}/${rid}/patches`);
   await expect(page.locator(".patch-teaser")).toHaveCount(2);
@@ -216,7 +213,7 @@ test("search releases by artifact name", async ({ page, peer }) => {
   });
   await peer.git(["push", "rad"], { cwd: repoFolder });
   await registerArtifact(peer, repoFolder, { name: "windows-binary" });
-  await waitForRepoMeta(peer, rid, meta => meta.releases === 2);
+  await waitForSearchHits(peer, rid, "releases", 2);
 
   await page.goto(`${peer.uiUrl()}/${rid}/releases`);
   await expect(page.locator(".release-teaser")).toHaveCount(2);

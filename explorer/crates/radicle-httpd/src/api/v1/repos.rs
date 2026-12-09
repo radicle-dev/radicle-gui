@@ -17,7 +17,7 @@ use serde_json::json;
 
 use radicle::cob::{issue::cache::Issues as _, patch::cache::Patches as _};
 use radicle::git::fmt::{Qualified, RefString};
-use radicle::node::{Alias, NodeId};
+use radicle::node::{Alias, AliasStore, NodeId};
 use radicle::storage::{ReadRepository, RemoteRepository};
 use radicle_search::query::{CobKind, Hit};
 
@@ -152,8 +152,7 @@ mod storage {
                             return None;
                         }
                         let (repo, doc) = ctx.repo(info.rid).ok()?;
-                        let meta = ctx.repo_meta_sqlite(&repo, &doc.doc, false).ok()?;
-                        ctx.repo_info(&repo, doc, meta).ok()
+                        ctx.repo_info(&repo, doc).ok()
                     })
                     .skip(page.saturating_mul(per_page))
                     .take(per_page)
@@ -180,8 +179,7 @@ mod storage {
                     .take(per_page)
                     .filter_map(|(rid, _)| {
                         let (repo, doc) = ctx.repo(rid).ok()?;
-                        let meta = ctx.repo_meta_sqlite(&repo, &doc.doc, false).ok()?;
-                        ctx.repo_info(&repo, doc, meta).ok()
+                        ctx.repo_info(&repo, doc).ok()
                     })
                     .collect::<Vec<_>>()
             }
@@ -204,8 +202,7 @@ mod storage {
                     .take(per_page)
                     .filter_map(|(rid, _)| {
                         let (repo, doc) = ctx.repo(rid).ok()?;
-                        let meta = ctx.repo_meta_sqlite(&repo, &doc.doc, false).ok()?;
-                        ctx.repo_info(&repo, doc, meta).ok()
+                        ctx.repo_info(&repo, doc).ok()
                     })
                     .collect::<Vec<_>>()
             }
@@ -257,7 +254,7 @@ mod storage {
 /// served from the Meilisearch index, transparently falling back to the
 /// storage walk on any backend failure. Without a backend, or for sort modes
 /// the index doesn't serve (pinned, rid), everything uses the storage walk.
-pub(crate) mod listing {
+mod listing {
     use axum::response::IntoResponse;
     use axum::Json;
     use radicle::node::routing::Store as _;
@@ -280,144 +277,23 @@ pub(crate) mod listing {
         per_page: usize,
         web_config: &radicle::web::Config,
     ) -> Result<Vec<api::repo::Info>, Error> {
-        match ctx.source() {
-            crate::Source::Meilisearch => {
-                meili_repos(ctx, show, sort, page, per_page, web_config).await
-            }
-            crate::Source::Sqlite => {
-                let search_sort = match (&show, sort) {
-                    (RepoQuery::All, RepoSort::Activity) => Some(SortField::HeadCommitterTime),
-                    (RepoQuery::All, RepoSort::Seeding) => Some(SortField::SeedingCount),
-                    _ => None,
-                };
-                if let (Some(field), Some(client)) = (search_sort, ctx.search()) {
-                    match sorted_repos(ctx, client, field, page, per_page).await {
-                        Ok(infos) => return Ok(infos),
-                        Err(e) => tracing::warn!(
-                            "search backend failed, falling back to storage walk ({e:#})"
-                        ),
-                    }
-                }
-                let ctx = ctx.clone();
-                let web_config = web_config.clone();
-                crate::api::blocking(move || {
-                    super::storage::list_repos(&ctx, show, sort, page, per_page, &web_config)
-                })
-                .await
-            }
-        }
-    }
-
-    async fn meili_repos(
-        ctx: &Context,
-        show: RepoQuery,
-        sort: RepoSort,
-        page: usize,
-        per_page: usize,
-        web_config: &radicle::web::Config,
-    ) -> Result<Vec<api::repo::Info>, Error> {
-        let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-        let offset = page.saturating_mul(per_page);
-
-        let mut docs: Vec<radicle_search::index::repo::Document> = match (&show, sort) {
-            (RepoQuery::All, RepoSort::Activity) => {
-                let rids = backend
-                    .sorted_rids(SortField::HeadCommitterTime, offset, per_page)
-                    .await?;
-                backend.get_repo_docs(&rids).await?
-            }
-            (RepoQuery::All, RepoSort::Seeding) => {
-                let rids = backend
-                    .sorted_rids(SortField::SeedingCount, offset, per_page)
-                    .await?;
-                backend.get_repo_docs(&rids).await?
-            }
-            (RepoQuery::All, RepoSort::Rid) => {
-                let rids = backend
-                    .sorted_rids(SortField::Rid, offset, per_page)
-                    .await?;
-                let docs = backend.get_repo_docs(&rids).await?;
-                in_rid_order(docs, &rids)
-            }
-            (RepoQuery::Pinned, sort) => {
-                let pinned: Vec<radicle::identity::RepoId> =
-                    web_config.pinned.repositories.iter().copied().collect();
-                let mut docs = backend.get_repo_docs(&pinned).await?;
-                sort_docs(&mut docs, sort);
-                docs.into_iter().skip(offset).take(per_page).collect()
-            }
+        let search_sort = match (&show, sort) {
+            (RepoQuery::All, RepoSort::Activity) => Some(SortField::HeadCommitterTime),
+            (RepoQuery::All, RepoSort::Seeding) => Some(SortField::SeedingCount),
+            _ => None,
         };
-        if matches!(
-            (&show, sort),
-            (RepoQuery::All, RepoSort::Activity | RepoSort::Seeding)
-        ) {
-            sort_docs(&mut docs, sort);
+        if let (Some(field), Some(client)) = (search_sort, ctx.search()) {
+            match sorted_repos(ctx, client, field, page, per_page).await {
+                Ok(infos) => return Ok(infos),
+                Err(e) => {
+                    tracing::warn!("search backend failed, falling back to storage walk ({e:#})")
+                }
+            }
         }
-
-        hydrate_docs(ctx, docs).await
-    }
-
-    fn sort_docs(docs: &mut [radicle_search::index::repo::Document], sort: RepoSort) {
-        match sort {
-            RepoSort::Rid => docs.sort_by_key(|d| d.rid),
-            RepoSort::Activity => docs.sort_by(|a, b| {
-                b.activity
-                    .head_committer_time
-                    .cmp(&a.activity.head_committer_time)
-                    .then_with(|| a.rid.cmp(&b.rid))
-            }),
-            RepoSort::Seeding => docs.sort_by(|a, b| {
-                b.seeding_count
-                    .cmp(&a.seeding_count)
-                    .then_with(|| a.rid.cmp(&b.rid))
-            }),
-        }
-    }
-
-    pub(crate) fn in_rid_order(
-        mut docs: Vec<radicle_search::index::repo::Document>,
-        rids: &[radicle::identity::RepoId],
-    ) -> Vec<radicle_search::index::repo::Document> {
-        let position: std::collections::HashMap<radicle::identity::RepoId, usize> = rids
-            .iter()
-            .enumerate()
-            .map(|(index, rid)| (*rid, index))
-            .collect();
-        docs.sort_by_key(|doc| position.get(&doc.rid).copied().unwrap_or(usize::MAX));
-        docs
-    }
-
-    pub(crate) async fn hydrate_docs(
-        ctx: &Context,
-        docs: Vec<radicle_search::index::repo::Document>,
-    ) -> Result<Vec<api::repo::Info>, Error> {
-        let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-        let all_nids = crate::api::unique_nids(
-            docs.iter()
-                .flat_map(|doc| doc.delegates.iter().map(|did| *did.as_key())),
-        );
-        let aliases = backend.get_aliases(&all_nids).await?;
-
         let ctx = ctx.clone();
+        let web_config = web_config.clone();
         crate::api::blocking(move || {
-            let infos: Vec<api::repo::Info> = docs
-                .into_iter()
-                .filter_map(|doc| {
-                    let meta = crate::api::meta_from_doc(&doc, aliases.clone());
-                    let info = ctx
-                        .repo(doc.rid)
-                        .and_then(|(repo, doc_at)| ctx.repo_info(&repo, doc_at, meta));
-                    match info {
-                        Ok(info) => Some(info),
-                        Err(e) if e.is_not_found() => None,
-                        Err(e) => {
-                            tracing::warn!("skipping {} in the listing: {e:#}", doc.rid);
-                            None
-                        }
-                    }
-                })
-                .collect();
-            Ok(infos)
+            super::storage::list_repos(&ctx, show, sort, page, per_page, &web_config)
         })
         .await
     }
@@ -429,42 +305,20 @@ pub(crate) mod listing {
         page: usize,
         per_page: usize,
     ) -> Result<axum::response::Response, Error> {
-        match ctx.source() {
-            crate::Source::Meilisearch => {
-                let client = ctx.search().ok_or(Error::SearchUnavailable)?;
-                search_by_query(ctx, client, q, page, per_page)
-                    .await
-                    .map_err(|e| match e.downcast() {
-                        Ok(e @ radicle_search::query::SearchError::TooDeep) => e.into(),
-                        Ok(e) => {
-                            tracing::error!("search backend failed: {e:#}");
-                            Error::SearchUnavailable
-                        }
-                        Err(e) => {
-                            tracing::error!("search backend failed: {e:#}");
-                            Error::SearchUnavailable
-                        }
-                    })
-            }
-            crate::Source::Sqlite => {
-                if let Some(client) = ctx.search() {
-                    match search_by_query(ctx, client, q, page, per_page).await {
-                        Ok(response) => return Ok(response),
-                        Err(e) => tracing::warn!(
-                            "search backend failed, falling back to storage walk ({e:#})"
-                        ),
-                    }
+        if let Some(client) = ctx.search() {
+            match search_by_query(ctx, client, q, page, per_page).await {
+                Ok(response) => return Ok(response),
+                Err(e) => {
+                    tracing::warn!("search backend failed, falling back to storage walk ({e:#})")
                 }
-                super::storage::search_repos(ctx, q, page, per_page).await
             }
         }
+        super::storage::search_repos(ctx, q, page, per_page).await
     }
 
     /// Full-text search via Meilisearch. Typo-tolerant prefix matching with
-    /// seedingCount tie-breaking. In [`crate::Source::Sqlite`] mode, returns
-    /// `Err` on any backend failure so the caller falls back to the storage
-    /// walk; in [`crate::Source::Meilisearch`] mode, the caller propagates
-    /// the error instead.
+    /// seedingCount tie-breaking. Returns `Err` on any backend failure so the
+    /// caller falls back to the storage walk.
     async fn search_by_query(
         ctx: &Context,
         client: &Backend,
@@ -475,39 +329,19 @@ pub(crate) mod listing {
         let rids = client
             .search_by_query(q, page.saturating_mul(per_page), per_page)
             .await?;
-
-        let details = match ctx.source() {
-            crate::Source::Meilisearch => {
-                let docs = client.get_repo_docs(&rids).await?;
-                let all_nids = crate::api::unique_nids(
-                    docs.iter()
-                        .flat_map(|doc| doc.delegates.iter().map(|did| *did.as_key())),
-                );
-                ResultDetails::Index {
-                    seeds: docs
-                        .iter()
-                        .map(|d| (d.rid, d.seeding_count as usize))
-                        .collect(),
-                    aliases: client.get_aliases(&all_nids).await?,
-                }
-            }
-            crate::Source::Sqlite => ResultDetails::Storage {
-                aliases: ctx.profile.aliases(),
-                db: ctx.profile.database()?,
-            },
-        };
-
+        let aliases = ctx.profile.aliases();
+        let db = ctx.profile.database()?;
         let found_repos: Vec<SearchResult> = rids
             .into_iter()
             .enumerate()
             .filter_map(|(i, rid)| {
-                let seeds = details.seeds(&rid)?;
                 let (_repo, doc_at) = ctx.repo(rid).ok()?;
+                let seeds = db.count(&rid).unwrap_or_default();
                 let delegates = doc_at
                     .doc
                     .delegates()
                     .iter()
-                    .map(|did| match details.alias(did) {
+                    .map(|did| match aliases.alias(did) {
                         Some(alias) => json!({ "id": did, "alias": alias }),
                         None => json!({ "id": did }),
                     })
@@ -522,33 +356,6 @@ pub(crate) mod listing {
             })
             .collect();
         Ok(Json(found_repos).into_response())
-    }
-
-    enum ResultDetails {
-        Index {
-            seeds: std::collections::HashMap<radicle::identity::RepoId, usize>,
-            aliases: std::collections::HashMap<radicle::node::NodeId, radicle::node::Alias>,
-        },
-        Storage {
-            aliases: radicle::profile::Aliases,
-            db: radicle::node::Database,
-        },
-    }
-
-    impl ResultDetails {
-        fn seeds(&self, rid: &radicle::identity::RepoId) -> Option<usize> {
-            match self {
-                Self::Index { seeds, .. } => seeds.get(rid).copied(),
-                Self::Storage { db, .. } => Some(db.count(rid).unwrap_or_default()),
-            }
-        }
-
-        fn alias(&self, did: &radicle::identity::Did) -> Option<radicle::node::Alias> {
-            match self {
-                Self::Index { aliases, .. } => aliases.get(did.as_key()).cloned(),
-                Self::Storage { aliases, .. } => aliases.alias(did.as_key()),
-            }
-        }
     }
 
     /// Sorted repo listing (activity/seeding) via the index. Returns `Err` on
@@ -570,65 +377,9 @@ pub(crate) mod listing {
                     return None;
                 }
                 let (repo, doc) = ctx.repo(rid).ok()?;
-                let meta = ctx.repo_meta_sqlite(&repo, &doc.doc, false).ok()?;
-                ctx.repo_info(&repo, doc, meta).ok()
+                ctx.repo_info(&repo, doc).ok()
             })
             .collect())
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use crate::api::backend::fake::Fake;
-        use radicle::identity::doc::Delegates;
-        use radicle::identity::{Did, RepoId};
-        use std::str::FromStr;
-
-        fn doc(rid: RepoId) -> radicle_search::index::repo::Document {
-            radicle_search::index::repo::Document {
-                v: radicle_search::index::SCHEMA_VERSION,
-                id: radicle_search::index::repo::DocumentKey::new(rid),
-                rid,
-                rid_hex: radicle_search::index::repo::rid_hex(rid),
-                name: Some("x".to_string()),
-                description: Some(String::new()),
-                default_branch: Some(radicle::git::fmt::RefString::try_from("master").unwrap()),
-                delegates: Delegates::from(Did::from_str(crate::test::DID).unwrap()),
-                seeding_count: 0,
-                issue_counts: Default::default(),
-                patch_counts: Default::default(),
-                release_counts: None,
-                activity: radicle_search::index::repo::Activity {
-                    head: None,
-                    head_committer_time: None,
-                    activity_timestamps: vec![],
-                },
-            }
-        }
-
-        #[test]
-        fn rid_sort_matches_the_index_order() {
-            let high = RepoId::from(radicle::git::Oid::from_sha1([0xff; 20]));
-            let low = RepoId::from(radicle::git::Oid::from_sha1([60; 20]));
-            assert!(low < high);
-            assert!(
-                high.canonical() < low.canonical(),
-                "the pair must order differently as bytes and as strings"
-            );
-
-            let fake = Fake {
-                repos: vec![doc(low), doc(high)],
-                ..Default::default()
-            };
-            let index_order = fake.sorted_rids(SortField::Rid, 0, 2);
-
-            let mut docs = vec![doc(low), doc(high)];
-            sort_docs(&mut docs, RepoSort::Rid);
-            let local_order: Vec<RepoId> = docs.iter().map(|d| d.rid).collect();
-
-            assert_eq!(local_order, index_order);
-            assert_eq!(local_order, vec![low, high]);
-        }
     }
 }
 
@@ -676,25 +427,11 @@ async fn repo_search_handler(
 /// `GET /repos/:rid`
 async fn repo_handler(State(ctx): State<Context>, Path(rid): Path<String>) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let info = match ctx.source() {
-        crate::Source::Sqlite => {
-            let ctx = ctx.clone();
-            api::blocking(move || {
-                let (repo, doc) = ctx.repo(rid)?;
-                let meta = ctx.repo_meta_sqlite(&repo, &doc.doc, true)?;
-                ctx.repo_info(&repo, doc, meta)
-            })
-            .await?
-        }
-        crate::Source::Meilisearch => {
-            let (repo, doc) = {
-                let ctx = ctx.clone();
-                api::blocking(move || ctx.repo(rid)).await?
-            };
-            let meta = ctx.repo_meta_meili(rid).await?.ok_or(Error::NotFound)?;
-            api::blocking(move || ctx.repo_info(&repo, doc, meta)).await?
-        }
-    };
+    let info = api::blocking(move || {
+        let (repo, doc) = ctx.repo(rid)?;
+        ctx.repo_info_with_releases(&repo, doc)
+    })
+    .await?;
 
     Ok::<_, Error>(Json(info))
 }
@@ -1356,32 +1093,20 @@ async fn activity_handler(
     Path(rid): Path<String>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let current_date = chrono::Utc::now().timestamp();
-    // SAFETY: The number of weeks is static and not out of bounds.
-    #[allow(clippy::unwrap_used)]
-    let cutoff = current_date - chrono::Duration::try_weeks(52).unwrap().num_seconds();
-    let head = {
-        let ctx = ctx.clone();
-        api::blocking(move || {
-            let (repo, _) = ctx.repo(rid)?;
-            Ok::<_, Error>(Repository::open(repo.path())?.head()?)
-        })
-        .await?
-    };
-
-    if let Some(timestamps) = indexed_activity(&ctx, rid, head, cutoff).await {
-        return Ok::<_, Error>(cached_response(json!({ "activity": timestamps }), 3600));
-    }
-
     let timestamps = api::blocking(move || {
         let (repo, _) = ctx.repo(rid)?;
+        let current_date = chrono::Utc::now().timestamp();
+        // SAFETY: The number of weeks is static and not out of bounds.
+        #[allow(clippy::unwrap_used)]
+        let one_year_ago = chrono::Duration::try_weeks(52).unwrap();
         let repo = Repository::open(repo.path())?;
+        let head = repo.head()?;
         let timestamps = repo
             .history(head)?
             .filter_map(|a| {
                 if let Ok(a) = a {
                     let seconds = a.committer.time.seconds();
-                    if seconds > cutoff {
+                    if seconds > current_date - one_year_ago.num_seconds() {
                         return Some(seconds);
                     }
                 }
@@ -1393,31 +1118,6 @@ async fn activity_handler(
     .await?;
 
     Ok::<_, Error>(cached_response(json!({ "activity": timestamps }), 3600))
-}
-
-async fn indexed_activity(
-    ctx: &Context,
-    rid: radicle::identity::RepoId,
-    head: Oid,
-    cutoff: i64,
-) -> Option<Vec<i64>> {
-    if ctx.source() != crate::Source::Meilisearch {
-        return None;
-    }
-    let doc = match ctx.search()?.get_repo_doc(rid).await {
-        Ok(doc) => doc?,
-        Err(e) => {
-            tracing::warn!("reading activity for {rid} from the search index: {e:#}");
-            return None;
-        }
-    };
-    (doc.activity.head == Some(head)).then(|| {
-        doc.activity
-            .activity_timestamps
-            .into_iter()
-            .filter(|&seconds| seconds > cutoff)
-            .collect()
-    })
 }
 
 /// Get repo source tree for '/' path.
@@ -1539,28 +1239,19 @@ fn commit_count(repo: &radicle::storage::git::Repository, head: Oid) -> Result<u
 /// `GET /repos/:rid/remotes`
 async fn remotes_handler(State(ctx): State<Context>, Path(rid): Path<String>) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let raw = {
-        let ctx = ctx.clone();
-        api::blocking(move || {
-            let (repo, doc) = ctx.repo(rid)?;
-            let delegates = doc.delegates();
-            let remotes = repo
-                .remotes()?
-                .filter_map(|r| r.map(|r| r.1).ok())
-                .map(|remote| remote_info_with_alias(&repo, &remote, delegates, None))
-                .collect::<Vec<_>>();
-            Ok::<_, Error>(remotes)
-        })
-        .await?
-    };
-    let aliases = ctx.aliases_for(raw.iter().map(|r| r.id).collect()).await?;
-    let remotes = raw
-        .into_iter()
-        .map(|info| {
-            let alias = aliases.get(&info.id).cloned();
-            info.with_alias(alias)
-        })
-        .collect::<Vec<_>>();
+    let remotes = api::blocking(move || {
+        let (repo, doc) = ctx.repo(rid)?;
+        let delegates = doc.delegates();
+        let aliases = &ctx.profile.aliases();
+
+        let remotes = repo
+            .remotes()?
+            .filter_map(|r| r.map(|r| r.1).ok())
+            .map(|remote| remote_info(&repo, &remote, delegates, aliases))
+            .collect::<Vec<_>>();
+        Ok::<_, Error>(remotes)
+    })
+    .await?;
 
     Ok::<_, Error>(Json(remotes))
 }
@@ -1572,22 +1263,15 @@ async fn remote_handler(
     Path((rid, node_id)): Path<(String, NodeId)>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let raw = {
-        let ctx = ctx.clone();
-        api::blocking(move || {
-            let (repo, doc) = ctx.repo(rid)?;
-            let remote = repo.remote(&node_id)?;
-            Ok::<_, Error>(remote_info_with_alias(
-                &repo,
-                &remote,
-                doc.delegates(),
-                None,
-            ))
-        })
-        .await?
-    };
-    let aliases = ctx.aliases_for(vec![node_id]).await?;
-    let info = raw.with_alias(aliases.get(&node_id).cloned());
+    let info = api::blocking(move || {
+        let (repo, doc) = ctx.repo(rid)?;
+        let delegates = doc.delegates();
+        let aliases = &ctx.profile.aliases();
+        let remote = repo.remote(&node_id)?;
+
+        Ok::<_, Error>(remote_info(&repo, &remote, delegates, aliases))
+    })
+    .await?;
 
     Ok::<_, Error>(Json(info))
 }
@@ -1698,18 +1382,18 @@ where
 }
 
 #[tracing::instrument(skip_all, fields(remote.id = %remote.id()))]
-fn remote_info_with_alias(
+fn remote_info(
     repo: &radicle::storage::git::Repository,
     remote: &radicle::storage::Remote,
     delegates: &radicle::identity::doc::Delegates,
-    alias: Option<Alias>,
+    aliases: &radicle::profile::Aliases,
 ) -> RemoteInfo {
     let (heads, refs) = partition_refs(&remote.refs, repo);
     let id = remote.id();
     RemoteInfo::new(id)
         .with_heads(heads)
         .with_refs(refs)
-        .with_alias(alias)
+        .with_alias(aliases.alias(&id))
         .set_delegate(delegates.contains(&id.into()))
 }
 
@@ -1887,25 +1571,6 @@ async fn readme_handler(
     }
 }
 
-fn cob_from_doc<T: serde::de::DeserializeOwned>(
-    kind: &str,
-    doc: &radicle_search::index::cob::Document,
-) -> Result<(Oid, T), Error> {
-    let oid: Oid = doc.cob_id.parse().map_err(|e| {
-        tracing::warn!(
-            "{kind} {} has unparsable cob id {}: {e}",
-            doc.id,
-            doc.cob_id
-        );
-        Error::SearchUnavailable
-    })?;
-    let cob = serde_json::from_str(&doc.cob).map_err(|e| {
-        tracing::warn!("{kind} {} failed to deserialize: {e}", doc.id);
-        Error::SearchUnavailable
-    })?;
-    Ok((oid, cob))
-}
-
 pub(crate) fn insert_matches(
     value: &mut serde_json::Value,
     formatted: Option<&radicle_search::query::Formatted>,
@@ -1919,72 +1584,88 @@ pub(crate) fn insert_matches(
     }
 }
 
-async fn issues_from_docs(
-    backend: &crate::api::backend::Backend,
+/// The cob ids of search hits, in the order of the hits. A hit with an id
+/// that does not parse is left out.
+fn hit_ids(
+    kind: &str,
     hits: Vec<Hit<radicle_search::index::cob::Document>>,
-) -> Result<Vec<serde_json::Value>, Error> {
-    let issues: Vec<(
-        Oid,
-        radicle::issue::Issue,
-        Option<radicle_search::query::Formatted>,
-    )> = hits
-        .into_iter()
-        .filter_map(|h| {
-            let (oid, issue) = cob_from_doc("issue", &h.doc).ok()?;
-            Some((oid, issue, h.formatted))
+) -> Vec<(Oid, Option<radicle_search::query::Formatted>)> {
+    hits.into_iter()
+        .filter_map(|hit| match hit.doc.cob_id.parse::<Oid>() {
+            Ok(oid) => Some((oid, hit.formatted)),
+            Err(e) => {
+                tracing::warn!(
+                    "{kind} {} has unparsable cob id {}: {e}",
+                    hit.doc.id,
+                    hit.doc.cob_id
+                );
+                None
+            }
         })
-        .collect();
-    let nids = api::unique_nids(
-        issues
-            .iter()
-            .flat_map(|(_, issue, _)| api::json::cobs::issue_participants(issue)),
-    );
-    let aliases = backend.get_aliases(&nids).await?;
-    Ok(issues
-        .iter()
-        .map(|(oid, issue, formatted)| {
-            let mut value = api::json::cobs::Issue::new(issue).as_json((*oid).into(), &aliases);
-            insert_matches(&mut value, formatted.as_ref(), matches::Kind::Cob);
-            value
-        })
-        .collect())
+        .collect()
 }
 
-async fn patches_from_docs(
+/// Load the issues that search found from the cob cache. A hit that the
+/// cache does not hold, because the index is ahead of it, is left out.
+async fn issues_from_hits(
     ctx: Context,
-    backend: &crate::api::backend::Backend,
     rid: radicle::identity::RepoId,
     hits: Vec<Hit<radicle_search::index::cob::Document>>,
 ) -> Result<Vec<serde_json::Value>, Error> {
-    let patches: Vec<(
-        Oid,
-        radicle::patch::Patch,
-        Option<radicle_search::query::Formatted>,
-    )> = hits
-        .into_iter()
-        .filter_map(|h| {
-            let (oid, patch) = cob_from_doc("patch", &h.doc).ok()?;
-            Some((oid, patch, h.formatted))
-        })
-        .collect();
-    let nids = api::unique_nids(
-        patches
-            .iter()
-            .flat_map(|(_, patch, _)| api::json::cobs::patch_participants(patch)),
-    );
-    let aliases = backend.get_aliases(&nids).await?;
+    let hits = hit_ids("issue", hits);
     api::blocking(move || {
         let (repo, _) = ctx.repo(rid)?;
+        let issues = ctx.profile.issues(&repo)?;
+        let aliases = ctx.profile.aliases();
         Ok::<_, Error>(
-            patches
-                .iter()
-                .map(|(oid, patch, formatted)| {
+            hits.into_iter()
+                .filter_map(|(oid, formatted)| {
+                    let issue = match issues.get(&oid.into()) {
+                        Ok(issue) => issue?,
+                        Err(e) => {
+                            tracing::warn!("reading issue {oid} of {rid}: {e:#}");
+                            return None;
+                        }
+                    };
                     let mut value =
-                        api::json::cobs::Patch::new(patch).as_json((*oid).into(), &repo, &aliases);
+                        api::json::cobs::Issue::new(&issue).as_json(oid.into(), &aliases);
                     insert_matches(&mut value, formatted.as_ref(), matches::Kind::Cob);
-                    value
+                    Some(value)
                 })
-                .collect::<Vec<_>>(),
+                .collect(),
+        )
+    })
+    .await
+}
+
+/// Load the patches that search found from the cob cache, like
+/// [`issues_from_hits`].
+async fn patches_from_hits(
+    ctx: Context,
+    rid: radicle::identity::RepoId,
+    hits: Vec<Hit<radicle_search::index::cob::Document>>,
+) -> Result<Vec<serde_json::Value>, Error> {
+    let hits = hit_ids("patch", hits);
+    api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let patches = ctx.profile.patches(&repo)?;
+        let aliases = ctx.profile.aliases();
+        Ok::<_, Error>(
+            hits.into_iter()
+                .filter_map(|(oid, formatted)| {
+                    let patch = match patches.get(&oid.into()) {
+                        Ok(patch) => patch?,
+                        Err(e) => {
+                            tracing::warn!("reading patch {oid} of {rid}: {e:#}");
+                            return None;
+                        }
+                    };
+                    let mut value =
+                        api::json::cobs::Patch::new(&patch).as_json(oid.into(), &repo, &aliases);
+                    insert_matches(&mut value, formatted.as_ref(), matches::Kind::Cob);
+                    Some(value)
+                })
+                .collect(),
         )
     })
     .await
@@ -1998,64 +1679,37 @@ async fn issues_handler(
     Query(qs): Query<CobsQuery<api::query::IssueStatus>>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let CobsQuery {
-        page,
-        per_page,
-        status,
-    } = qs;
-    let page = page.unwrap_or(0);
-    let per_page = per_page.unwrap_or(10).min(MAX_PER_PAGE);
-    let status = status.unwrap_or_default();
-
-    let issues = match ctx.source() {
-        crate::Source::Meilisearch => {
-            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-            let repo_ctx = ctx.clone();
-            api::blocking(move || repo_ctx.repo(rid).map(|_| ())).await?;
-            let docs = backend
-                .list_cobs(
-                    CobKind::Issues,
-                    rid,
-                    status.as_state_filter(),
-                    page.saturating_mul(per_page),
-                    per_page,
-                )
-                .await?;
-            let hits = docs
-                .into_iter()
-                .map(|doc| Hit {
-                    doc,
-                    formatted: None,
-                })
-                .collect();
-            issues_from_docs(backend, hits).await?
-        }
-        crate::Source::Sqlite => {
-            api::blocking(move || {
-                let (repo, _) = ctx.repo(rid)?;
-                let issues = ctx.profile.issues(&repo)?;
-                let mut issues: Vec<_> = issues
-                    .list()?
-                    .filter_map(|r| {
-                        let (id, issue) = r.ok()?;
-                        (status.matches(issue.state())).then_some((id, issue))
-                    })
-                    .collect::<Vec<_>>();
-
-                issues.sort_by_key(|(_, b)| std::cmp::Reverse(b.timestamp()));
-                let aliases = &ctx.profile.aliases();
-                Ok::<_, Error>(
-                    issues
-                        .into_iter()
-                        .map(|(id, issue)| api::json::cobs::Issue::new(&issue).as_json(id, aliases))
-                        .skip(page.saturating_mul(per_page))
-                        .take(per_page)
-                        .collect::<Vec<_>>(),
-                )
+    let issues = api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let CobsQuery {
+            page,
+            per_page,
+            status,
+        } = qs;
+        let page = page.unwrap_or(0);
+        let per_page = per_page.unwrap_or(10).min(MAX_PER_PAGE);
+        let status = status.unwrap_or_default();
+        let issues = ctx.profile.issues(&repo)?;
+        let mut issues: Vec<_> = issues
+            .list()?
+            .filter_map(|r| {
+                let (id, issue) = r.ok()?;
+                (status.matches(issue.state())).then_some((id, issue))
             })
-            .await?
-        }
-    };
+            .collect::<Vec<_>>();
+
+        issues.sort_by_key(|(_, b)| std::cmp::Reverse(b.timestamp()));
+        let aliases = &ctx.profile.aliases();
+        Ok::<_, Error>(
+            issues
+                .into_iter()
+                .map(|(id, issue)| api::json::cobs::Issue::new(&issue).as_json(id, aliases))
+                .skip(page.saturating_mul(per_page))
+                .take(per_page)
+                .collect::<Vec<_>>(),
+        )
+    })
+    .await?;
 
     Ok::<_, Error>(Json(issues))
 }
@@ -2068,12 +1722,11 @@ async fn issues_search_handler(
     Query(qs): Query<CobsSearchQuery<api::query::IssueStatus>>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    if ctx.source() != crate::Source::Meilisearch {
-        return Err(Error::SearchNotSupported);
+    let backend = ctx.search().ok_or(Error::SearchNotSupported)?.clone();
+    {
+        let ctx = ctx.clone();
+        api::blocking(move || ctx.repo(rid).map(|_| ())).await?;
     }
-    let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-    let repo_ctx = ctx.clone();
-    api::blocking(move || repo_ctx.repo(rid).map(|_| ())).await?;
     let page = qs.page.unwrap_or(0);
     let per_page = qs.per_page.unwrap_or(10).min(MAX_PER_PAGE);
     let status = qs.status.clone().unwrap_or_default();
@@ -2081,7 +1734,7 @@ async fn issues_search_handler(
         return Ok::<_, Error>(Json(Vec::<serde_json::Value>::new()));
     };
     let q = search_query(qs.q.clone());
-    let docs = backend
+    let hits = backend
         .search_cobs(
             CobKind::Issues,
             rid,
@@ -2091,7 +1744,7 @@ async fn issues_search_handler(
             per_page,
         )
         .await?;
-    let issues = issues_from_docs(backend, docs).await?;
+    let issues = issues_from_hits(ctx, rid, hits).await?;
     Ok::<_, Error>(Json(issues))
 }
 
@@ -2102,39 +1755,18 @@ async fn issue_handler(
     Path((rid, issue_id)): Path<(String, Oid)>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
+    let value = api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let issue = ctx
+            .profile
+            .issues(&repo)?
+            .get(&issue_id.into())?
+            .ok_or(Error::NotFound)?;
+        let aliases = ctx.profile.aliases();
 
-    let value = match ctx.source() {
-        crate::Source::Meilisearch => {
-            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-            let repo_ctx = ctx.clone();
-            api::blocking(move || repo_ctx.repo(rid).map(|_| ())).await?;
-            let d = backend
-                .get_cob(CobKind::Issues, rid, &issue_id.to_string())
-                .await?
-                .ok_or(Error::NotFound)?;
-            let (oid, issue) = cob_from_doc::<radicle::issue::Issue>("issue", &d)?;
-            let aliases = backend
-                .get_aliases(&api::json::cobs::issue_participants(&issue))
-                .await?;
-            api::json::cobs::Issue::new(&issue).as_json(oid.into(), &aliases)
-        }
-        crate::Source::Sqlite => {
-            api::blocking(move || {
-                let (repo, _) = ctx.repo(rid)?;
-                let issue = ctx
-                    .profile
-                    .issues(&repo)?
-                    .get(&issue_id.into())?
-                    .ok_or(Error::NotFound)?;
-                let aliases = ctx.profile.aliases();
-
-                Ok::<_, Error>(
-                    api::json::cobs::Issue::new(&issue).as_json(issue_id.into(), &aliases),
-                )
-            })
-            .await?
-        }
-    };
+        Ok::<_, Error>(api::json::cobs::Issue::new(&issue).as_json(issue_id.into(), &aliases))
+    })
+    .await?;
 
     Ok::<_, Error>(Json(value))
 }
@@ -2147,63 +1779,36 @@ async fn patches_handler(
     Query(qs): Query<CobsQuery<api::query::PatchStatus>>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    let CobsQuery {
-        page,
-        per_page,
-        status,
-    } = qs;
-    let page = page.unwrap_or(0);
-    let per_page = per_page.unwrap_or(10).min(MAX_PER_PAGE);
-    let status = status.unwrap_or_default();
-
-    let patches = match ctx.source() {
-        crate::Source::Meilisearch => {
-            let backend = ctx.search().ok_or(Error::SearchUnavailable)?.clone();
-            let docs = backend
-                .list_cobs(
-                    CobKind::Patches,
-                    rid,
-                    status.as_state_filter(),
-                    page.saturating_mul(per_page),
-                    per_page,
-                )
-                .await?;
-            let hits = docs
-                .into_iter()
-                .map(|doc| Hit {
-                    doc,
-                    formatted: None,
-                })
-                .collect();
-            patches_from_docs(ctx, &backend, rid, hits).await?
-        }
-        crate::Source::Sqlite => {
-            api::blocking(move || {
-                let (repo, _) = ctx.repo(rid)?;
-                let patches = ctx.profile.patches(&repo)?;
-                let mut patches = patches
-                    .list()?
-                    .filter_map(|r| {
-                        let (id, patch) = r.ok()?;
-                        (status.matches(patch.state())).then_some((id, patch))
-                    })
-                    .collect::<Vec<_>>();
-                patches.sort_by_key(|(_, b)| std::cmp::Reverse(b.timestamp()));
-                let aliases = ctx.profile.aliases();
-                Ok::<_, Error>(
-                    patches
-                        .into_iter()
-                        .map(|(id, patch)| {
-                            api::json::cobs::Patch::new(&patch).as_json(id, &repo, &aliases)
-                        })
-                        .skip(page.saturating_mul(per_page))
-                        .take(per_page)
-                        .collect::<Vec<_>>(),
-                )
+    let patches = api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let CobsQuery {
+            page,
+            per_page,
+            status,
+        } = qs;
+        let page = page.unwrap_or(0);
+        let per_page = per_page.unwrap_or(10).min(MAX_PER_PAGE);
+        let status = status.unwrap_or_default();
+        let patches = ctx.profile.patches(&repo)?;
+        let mut patches = patches
+            .list()?
+            .filter_map(|r| {
+                let (id, patch) = r.ok()?;
+                (status.matches(patch.state())).then_some((id, patch))
             })
-            .await?
-        }
-    };
+            .collect::<Vec<_>>();
+        patches.sort_by_key(|(_, b)| std::cmp::Reverse(b.timestamp()));
+        let aliases = ctx.profile.aliases();
+        Ok::<_, Error>(
+            patches
+                .into_iter()
+                .map(|(id, patch)| api::json::cobs::Patch::new(&patch).as_json(id, &repo, &aliases))
+                .skip(page.saturating_mul(per_page))
+                .take(per_page)
+                .collect::<Vec<_>>(),
+        )
+    })
+    .await?;
 
     Ok::<_, Error>(Json(patches))
 }
@@ -2216,10 +1821,11 @@ async fn patches_search_handler(
     Query(qs): Query<CobsSearchQuery<api::query::PatchStatus>>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
-    if ctx.source() != crate::Source::Meilisearch {
-        return Err(Error::SearchNotSupported);
+    let backend = ctx.search().ok_or(Error::SearchNotSupported)?.clone();
+    {
+        let ctx = ctx.clone();
+        api::blocking(move || ctx.repo(rid).map(|_| ())).await?;
     }
-    let backend = ctx.search().ok_or(Error::SearchUnavailable)?.clone();
     let page = qs.page.unwrap_or(0);
     let per_page = qs.per_page.unwrap_or(10).min(MAX_PER_PAGE);
     let status = qs.status.clone().unwrap_or_default();
@@ -2227,7 +1833,7 @@ async fn patches_search_handler(
         return Ok::<_, Error>(Json(Vec::<serde_json::Value>::new()));
     };
     let q = search_query(qs.q.clone());
-    let docs = backend
+    let hits = backend
         .search_cobs(
             CobKind::Patches,
             rid,
@@ -2237,7 +1843,7 @@ async fn patches_search_handler(
             per_page,
         )
         .await?;
-    let patches = patches_from_docs(ctx, &backend, rid, docs).await?;
+    let patches = patches_from_hits(ctx, rid, hits).await?;
     Ok::<_, Error>(Json(patches))
 }
 
@@ -2248,44 +1854,19 @@ async fn patch_handler(
     Path((rid, patch_id)): Path<(String, Oid)>,
 ) -> impl IntoResponse {
     let rid = ctx.resolve_repo(&rid)?;
+    let value = api::blocking(move || {
+        let (repo, _) = ctx.repo(rid)?;
+        let patches = ctx.profile.patches(&repo)?;
+        let patch = patches.get(&patch_id.into())?.ok_or(Error::NotFound)?;
+        let aliases = ctx.profile.aliases();
 
-    let value = match ctx.source() {
-        crate::Source::Meilisearch => {
-            let backend = ctx.search().ok_or(Error::SearchUnavailable)?;
-            let d = backend
-                .get_cob(CobKind::Patches, rid, &patch_id.to_string())
-                .await?
-                .ok_or(Error::NotFound)?;
-            let (oid, patch) = cob_from_doc::<radicle::patch::Patch>("patch", &d)?;
-            let aliases = backend
-                .get_aliases(&api::json::cobs::patch_participants(&patch))
-                .await?;
-            api::blocking(move || {
-                let (repo, _) = ctx.repo(rid)?;
-                Ok::<_, Error>(api::json::cobs::Patch::new(&patch).as_json(
-                    oid.into(),
-                    &repo,
-                    &aliases,
-                ))
-            })
-            .await?
-        }
-        crate::Source::Sqlite => {
-            api::blocking(move || {
-                let (repo, _) = ctx.repo(rid)?;
-                let patches = ctx.profile.patches(&repo)?;
-                let patch = patches.get(&patch_id.into())?.ok_or(Error::NotFound)?;
-                let aliases = ctx.profile.aliases();
-
-                Ok::<_, Error>(api::json::cobs::Patch::new(&patch).as_json(
-                    patch_id.into(),
-                    &repo,
-                    &aliases,
-                ))
-            })
-            .await?
-        }
-    };
+        Ok::<_, Error>(api::json::cobs::Patch::new(&patch).as_json(
+            patch_id.into(),
+            &repo,
+            &aliases,
+        ))
+    })
+    .await?;
 
     Ok::<_, Error>(Json(value))
 }
@@ -2593,118 +2174,6 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_repos_listing_meili_mode() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, "/repos?show=all&sort=activity").await;
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: serde_json::Value = response.json().await;
-        assert_eq!(body.as_array().unwrap().len(), 1);
-        assert_eq!(body[0]["rid"], RID);
-        assert_eq!(body[0]["seeding"], 1);
-        assert_eq!(
-            body[0]["payloads"]["xyz.radicle.project"]["meta"]["issues"]["open"],
-            1
-        );
-        assert_eq!(body[0]["delegates"][0]["alias"], CONTRIBUTOR_ALIAS);
-    }
-
-    #[tokio::test]
-    async fn test_repos_listing_meili_mode_skips_stale_doc() {
-        let tmp = tempfile::tempdir().unwrap();
-        let missing_rid: radicle::identity::RepoId =
-            "rad:z2u2CP3ZJzB7ZqE8jHrau19yjcfCQ".parse().unwrap();
-        let ctx = crate::test::seed_meili_with(tmp.path(), |fake, doc| {
-            let stale = radicle_search::index::repo::Document::new(
-                missing_rid,
-                doc,
-                radicle_search::index::repo::Activity {
-                    head: None,
-                    head_committer_time: Some(0),
-                    activity_timestamps: vec![],
-                },
-                1,
-                radicle_search::index::repo::IssueCounts { open: 0, closed: 0 },
-                radicle_search::index::repo::PatchCounts {
-                    open: 0,
-                    draft: 0,
-                    archived: 0,
-                    merged: 0,
-                },
-                Default::default(),
-            )
-            .unwrap();
-            fake.repos.push(stale);
-        });
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, "/repos?show=all&sort=activity").await;
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: serde_json::Value = response.json().await;
-        assert_eq!(body.as_array().unwrap().len(), 1);
-        assert_eq!(body[0]["rid"], RID);
-    }
-
-    #[tokio::test]
-    async fn test_repos_listing_meili_mode_rid_sort_pages_through_backend() {
-        use radicle::identity::RepoId;
-        use std::str::FromStr;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let second_rid = "rad:z4GypKmh1gkEfmkXtarcYnkvtFUfE";
-        let ctx = crate::test::seed_meili_with(tmp.path(), |fake, doc| {
-            let second = radicle_search::index::repo::Document::new(
-                RepoId::from_str(second_rid).unwrap(),
-                doc,
-                radicle_search::index::repo::Activity {
-                    head: None,
-                    head_committer_time: Some(0),
-                    activity_timestamps: vec![],
-                },
-                1,
-                radicle_search::index::repo::IssueCounts { open: 0, closed: 0 },
-                radicle_search::index::repo::PatchCounts {
-                    open: 0,
-                    draft: 0,
-                    archived: 0,
-                    merged: 0,
-                },
-                Default::default(),
-            )
-            .unwrap();
-            fake.repos.push(second);
-        });
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let page = |n: usize| {
-            let app = app.clone();
-            async move {
-                let body: serde_json::Value =
-                    get(&app, format!("/repos?show=all&sort=rid&perPage=1&page={n}"))
-                        .await
-                        .json()
-                        .await;
-                body.as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|repo| repo["rid"].as_str().unwrap().to_string())
-                    .collect::<Vec<_>>()
-            }
-        };
-
-        assert_eq!(page(0).await, vec![RID.to_string()]);
-        assert_eq!(page(1).await, vec![second_rid.to_string()]);
-        assert!(page(2).await.is_empty());
-    }
-
-    #[tokio::test]
     async fn test_repos_per_page_is_clamped() {
         // A caller requesting more than MAX_PER_PAGE must not be able to
         // pull an unbounded result set. With the small fixture we can't
@@ -2845,75 +2314,6 @@ mod routes {
 
     #[cfg(feature = "artifacts")]
     #[tokio::test]
-    async fn test_repo_meili_mode_matches_sqlite_shape() {
-        let sqlite_tmp = tempfile::tempdir().unwrap();
-        let sqlite = super::router(seed(sqlite_tmp.path()))
-            .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-        let meili_tmp = tempfile::tempdir().unwrap();
-        let meili = super::router(crate::test::seed_meili(meili_tmp.path()))
-            .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let expected = get(&sqlite, format!("/repos/{RID}")).await;
-        let response = get(&meili, format!("/repos/{RID}")).await;
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let (expected, actual) = (expected.json().await, response.json().await);
-        assert!(actual["cobs"].get("releases").is_some());
-        assert_eq!(actual, expected);
-    }
-
-    #[cfg(feature = "artifacts")]
-    #[tokio::test]
-    async fn test_repo_meili_mode_release_counts_come_from_the_doc() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili_with(tmp.path(), |fake, _doc| {
-            fake.repos[0].release_counts = Some(radicle_search::index::repo::ReleaseCounts {
-                delegate: 2,
-                delegate_redacted: 4,
-                other: 1,
-                other_redacted: 5,
-            });
-        });
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, format!("/repos/{RID}")).await;
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response.json().await;
-        assert_eq!(
-            body["cobs"]["releases"],
-            json!({ "delegate": 2, "delegateRedacted": 4, "other": 1, "otherRedacted": 5 })
-        );
-        assert_eq!(
-            body["payloads"]["xyz.radicle.project"]["meta"]["releases"],
-            json!(3)
-        );
-
-        let response = get(&app, "/repos?show=all").await;
-        assert_eq!(response.json().await[0]["cobs"].get("releases"), None);
-    }
-
-    #[tokio::test]
-    async fn test_repo_meili_mode_omits_release_counts_missing_from_the_doc() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili_with(tmp.path(), |fake, _doc| {
-            fake.repos[0].release_counts = None;
-        });
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let body = get(&app, format!("/repos/{RID}")).await.json().await;
-
-        assert_eq!(body["cobs"].get("releases"), None);
-        assert_eq!(
-            body["payloads"]["xyz.radicle.project"]["meta"].get("releases"),
-            None
-        );
-    }
-
-    #[cfg(feature = "artifacts")]
-    #[tokio::test]
     async fn test_repo_sqlite_mode_release_count_counts_cobs() {
         use radicle::crypto::{Seed, SigningKey};
         use radicle::storage::WriteStorage as _;
@@ -2938,39 +2338,6 @@ mod routes {
             body["payloads"]["xyz.radicle.project"]["meta"]["releases"],
             json!(1)
         );
-    }
-
-    #[cfg(not(feature = "artifacts"))]
-    #[tokio::test]
-    async fn test_repo_meili_mode_without_release_support_omits_release_counts() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili_with(tmp.path(), |fake, _doc| {
-            fake.repos[0].release_counts = Some(Default::default());
-        });
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let body = get(&app, format!("/repos/{RID}")).await.json().await;
-
-        assert_eq!(body["cobs"].get("releases"), None);
-    }
-
-    #[tokio::test]
-    async fn test_repo_meili_mode_unindexed_and_missing_are_404() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, "/repos/rad:z4GypKmh1gkEfmkXtarcYnkvtFUfE").await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-
-        let response = get(&app, format!("/repos/{RID_PRIVATE}")).await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-
-        let unknown = radicle::identity::RepoId::from(radicle::git::Oid::from_sha1([7u8; 20]));
-        let response = get(&app, format!("/repos/{unknown}")).await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -2999,40 +2366,15 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_repos_search_past_the_hit_cap() {
+    async fn test_repos_search_past_the_hit_cap_falls_back_to_storage() {
         let path = "/repos/search?q=hello&page=1000&perPage=100";
 
         let tmp = tempfile::tempdir().unwrap();
-        let meili = super::router(crate::test::seed_meili(tmp.path()))
+        let app = super::router(crate::test::seed_search(tmp.path()))
             .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-        let response = get(&meili, path).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(
-            response.json().await["error"],
-            json!("search reaches past the first 10000 results")
-        );
-
-        let tmp = tempfile::tempdir().unwrap();
-        let sqlite = super::router(seed(tmp.path()));
-        let response = get(&sqlite, path).await;
+        let response = get(&app, path).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.json().await, json!([]));
-    }
-
-    #[tokio::test]
-    async fn test_repos_search_meili_mode() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, "/repos/search?q=hello").await;
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: serde_json::Value = response.json().await;
-        assert_eq!(body[0]["rid"], RID);
-        assert_eq!(body[0]["seeds"], 1);
-        assert_eq!(body[0]["delegates"][0]["alias"], CONTRIBUTOR_ALIAS);
     }
 
     #[tokio::test]
@@ -3558,27 +2900,6 @@ mod routes {
         .await;
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn test_remotes_meili_mode() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-        let nid = ctx.profile().public_key;
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, format!("/repos/{RID}/remotes")).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: serde_json::Value = response.json().await;
-        assert_eq!(body[0]["alias"], CONTRIBUTOR_ALIAS);
-        assert_eq!(body[0]["delegate"], true);
-
-        let response = get(&app, format!("/repos/{RID}/remotes/{nid}")).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: serde_json::Value = response.json().await;
-        assert_eq!(body["alias"], CONTRIBUTOR_ALIAS);
-        assert_eq!(body["delegate"], true);
     }
 
     #[tokio::test]
@@ -4144,360 +3465,7 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_issues_meili_mode() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, format!("/repos/{RID}/issues")).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response.json().await,
-            json!([
-              {
-                "id": ISSUE_ID,
-                "author": {
-                  "id": DID,
-                  "alias": CONTRIBUTOR_ALIAS
-                },
-                "title": "Issue #1",
-                "state": {
-                  "status": "open"
-                },
-                "assignees": [],
-                "discussion": [
-                  {
-                    "id": ISSUE_ID,
-                    "author": {
-                      "id": DID,
-                      "alias": CONTRIBUTOR_ALIAS
-                    },
-                    "body": "Change 'hello world' to 'hello everyone'",
-                    "edits": [
-                      {
-                        "author": {
-                          "id": DID,
-                          "alias": CONTRIBUTOR_ALIAS
-                        },
-                        "body": "Change 'hello world' to 'hello everyone'",
-                        "timestamp": TIMESTAMP,
-                        "embeds": [],
-                      },
-                    ],
-                    "embeds": [],
-                    "reactions": [],
-                    "timestamp": TIMESTAMP,
-                    "replyTo": null,
-                    "resolved": false,
-                  }
-                ],
-                "labels": []
-              }
-            ])
-        );
-
-        let detail = get(&app, format!("/repos/{RID}/issues/{ISSUE_ID}")).await;
-        assert_eq!(detail.status(), StatusCode::OK);
-        assert_eq!(
-            detail.json().await,
-            json!({
-                "id": ISSUE_ID,
-                "author": {
-                  "id": DID,
-                  "alias": CONTRIBUTOR_ALIAS
-                },
-                "title": "Issue #1",
-                "state": {
-                  "status": "open"
-                },
-                "assignees": [],
-                "discussion": [
-                  {
-                    "id": ISSUE_ID,
-                    "author": {
-                      "id": DID,
-                      "alias": CONTRIBUTOR_ALIAS
-                    },
-                    "body": "Change 'hello world' to 'hello everyone'",
-                    "edits": [
-                      {
-                        "author": {
-                          "id": DID,
-                          "alias": CONTRIBUTOR_ALIAS
-                        },
-                        "body": "Change 'hello world' to 'hello everyone'",
-                        "timestamp": TIMESTAMP,
-                        "embeds": [],
-                      },
-                    ],
-                    "embeds": [],
-                    "reactions": [],
-                    "timestamp": TIMESTAMP,
-                    "replyTo": null,
-                    "resolved": false,
-                  }
-                ],
-                "labels": []
-            })
-        );
-
-        let missing = get(&app, format!("/repos/{RID}/issues/{HEAD}")).await;
-        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn test_issues_meili_mode_checks_repo_exists_and_is_public() {
-        use radicle::identity::RepoId;
-        use std::str::FromStr;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let private = RepoId::from_str(RID_PRIVATE).unwrap();
-        let unknown = RepoId::from(radicle::git::Oid::from_sha1([7u8; 20]));
-        let ctx = crate::test::seed_meili_with(tmp.path(), |fake, _| {
-            let mut leaked = fake.issues[0].clone();
-            leaked.rid = private;
-            leaked.id = radicle_search::index::cob::doc_id(private, &leaked.cob_id);
-            fake.issues.push(leaked);
-        });
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        for path in [
-            format!("/repos/{RID_PRIVATE}/issues"),
-            format!("/repos/{RID_PRIVATE}/issues/{ISSUE_ID}"),
-            format!("/repos/{unknown}/issues"),
-            format!("/repos/{unknown}/issues/{ISSUE_ID}"),
-        ] {
-            let response = get(&app, path.clone()).await;
-            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
-        }
-    }
-
-    #[tokio::test]
-    async fn test_cob_listings_meili_mode_skip_undeserializable_docs() {
-        use radicle::identity::RepoId;
-        use std::str::FromStr;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let rid = RepoId::from_str(RID).unwrap();
-        let bad_oid = "0000000000000000000000000000000000000bad";
-        let ctx = crate::test::seed_meili_with(tmp.path(), |fake, _| {
-            for docs in [&mut fake.issues, &mut fake.patches] {
-                let mut bad = docs[0].clone();
-                bad.cob_id = bad_oid.to_string();
-                bad.id = radicle_search::index::cob::doc_id(rid, bad_oid);
-                bad.cob = "{\"not\": \"a cob\"}".to_string();
-                docs.push(bad);
-            }
-        });
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        for (kind, good) in [("issues", ISSUE_ID), ("patches", PATCH_ID)] {
-            let response = get(&app, format!("/repos/{RID}/{kind}")).await;
-            assert_eq!(response.status(), StatusCode::OK, "{kind}");
-            let body: serde_json::Value = response.json().await;
-            let ids: Vec<&str> = body
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|cob| cob["id"].as_str().unwrap())
-                .collect();
-            assert_eq!(ids, vec![good], "{kind}");
-
-            let response = get(&app, format!("/repos/{RID}/{kind}/{bad_oid}")).await;
-            assert_eq!(
-                response.status(),
-                StatusCode::SERVICE_UNAVAILABLE,
-                "{kind} detail"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn test_patch_meili_mode_resolves_review_comment_alias() {
-        use radicle::crypto::{Seed, Signer, SigningKey};
-        use radicle::identity::RepoId;
-        use radicle::patch::cache::Patches as _;
-        use std::str::FromStr;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ctx = crate::test::seed_meili(tmp.path());
-        let reviewer = SigningKey::from_seed(Seed::new([0xee; 32]));
-        let rid = RepoId::from_str(RID).unwrap();
-        let patch_id = radicle::git::Oid::from_str(PATCH_ID).unwrap();
-        let profile = ctx.profile().clone();
-        let repo = profile.storage.repository(rid).unwrap();
-        profile
-            .cobs_db_mut()
-            .unwrap()
-            .migrate(radicle::cob::cache::migrate::ignore)
-            .unwrap();
-        {
-            let mut patches = profile.patches_mut(&repo, &reviewer).unwrap();
-            patches.write(&patch_id.into()).unwrap();
-            let mut patch = patches.get_mut(&patch_id.into()).unwrap();
-            let (revision, _) = patch.latest();
-            patch
-                .review(
-                    revision,
-                    Some(radicle::patch::Verdict::Accept),
-                    None,
-                    vec![],
-                )
-                .unwrap();
-            let review = *patch.reviews_of(revision).next().unwrap().0;
-            patch
-                .review_comment(review, "Looks good", None, None, std::iter::empty())
-                .unwrap();
-        }
-        let reviewed = profile
-            .patches(&repo)
-            .unwrap()
-            .get(&patch_id.into())
-            .unwrap()
-            .unwrap();
-        crate::test::delete_sqlite_files(&profile);
-
-        let mut fake = match ctx.search() {
-            Some(crate::api::Backend::Fake(fake)) => fake.clone(),
-            _ => unreachable!("seed_meili installs a fake backend"),
-        };
-        fake.patches[0].cob = serde_json::to_string(&reviewed).unwrap();
-        fake.nodes.push(radicle_search::index::node::Document::new(
-            *reviewer.public_key(),
-            Some("reviewer".to_string()),
-            None,
-        ));
-        ctx.set_search_backend(crate::Source::Meilisearch, crate::api::Backend::Fake(fake));
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let body = get(&app, format!("/repos/{RID}/patches/{PATCH_ID}"))
-            .await
-            .json()
-            .await;
-        let comment = &body["revisions"][0]["reviews"][0]["comments"][0];
-        assert_eq!(comment["body"], json!("Looks good"));
-        assert_eq!(comment["author"]["alias"], json!("reviewer"));
-    }
-
-    #[tokio::test]
-    async fn test_patches_meili_mode() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, format!("/repos/{RID}/patches")).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response.json().await,
-            json!([
-                {
-                    "id": PATCH_ID,
-                    "author": {
-                        "id": DID,
-                        "alias": CONTRIBUTOR_ALIAS,
-                    },
-                    "title": "A new `hello world`",
-                    "state": {
-                        "status": "open",
-                    },
-                    "target": "delegates",
-                    "labels": [],
-                    "merges": [],
-                    "assignees": [],
-                    "revisions": [
-                        {
-                            "id": PATCH_ID,
-                            "author": {
-                                "id": DID,
-                                "alias": CONTRIBUTOR_ALIAS,
-                            },
-                            "description": "change `hello world` in README to something else",
-                            "edits": [
-                                {
-                                    "author": {
-                                        "id": DID,
-                                        "alias": CONTRIBUTOR_ALIAS,
-                                    },
-                                    "body": "change `hello world` in README to something else",
-                                    "timestamp": TIMESTAMP,
-                                    "embeds": [],
-                                },
-                            ],
-                            "reactions": [],
-                            "base": "ee8d6a29304623a78ebfa5eeed5af674d0e58f83",
-                            "oid": "e8c676b9e3b42308dc9d218b70faa5408f8e58ca",
-                            "refs": [
-                                "refs/heads/master",
-                            ],
-                            "discussions": [],
-                            "timestamp": TIMESTAMP,
-                            "reviews": [],
-                        },
-                    ],
-                },
-                ]
-            )
-        );
-
-        let detail = get(&app, format!("/repos/{RID}/patches/{PATCH_ID}")).await;
-        assert_eq!(detail.status(), StatusCode::OK);
-        assert_eq!(
-            detail.json().await,
-            json!({
-                "id": PATCH_ID,
-                "author": {
-                    "id": DID,
-                    "alias": CONTRIBUTOR_ALIAS,
-                },
-                "title": "A new `hello world`",
-                "state": {
-                    "status": "open",
-                },
-                "target": "delegates",
-                "labels": [],
-                "merges": [],
-                "assignees": [],
-                "revisions": [
-                    {
-                        "id": PATCH_ID,
-                        "author": {
-                            "id": DID,
-                            "alias": CONTRIBUTOR_ALIAS,
-                        },
-                        "description": "change `hello world` in README to something else",
-                        "edits": [
-                            {
-                                "author": {
-                                    "id": DID,
-                                    "alias": CONTRIBUTOR_ALIAS,
-                                },
-                                "body": "change `hello world` in README to something else",
-                                "timestamp": TIMESTAMP,
-                                "embeds": [],
-                            },
-                        ],
-                        "reactions": [],
-                        "base": "ee8d6a29304623a78ebfa5eeed5af674d0e58f83",
-                        "oid": "e8c676b9e3b42308dc9d218b70faa5408f8e58ca",
-                        "refs": [
-                            "refs/heads/master",
-                        ],
-                        "discussions": [],
-                        "timestamp": TIMESTAMP,
-                        "reviews": [],
-                    },
-                ],
-            })
-        );
-    }
-
-    #[tokio::test]
-    async fn test_sqlite_cob_search_is_not_supported() {
+    async fn test_cob_search_without_index_is_not_supported() {
         let tmp = tempfile::tempdir().unwrap();
         let app = super::router(seed(tmp.path()));
 
@@ -4509,9 +3477,9 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_issues_search_meili_mode() {
+    async fn test_issues_search() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
+        let ctx = crate::test::seed_search(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
 
@@ -4538,9 +3506,9 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_patches_search_meili_mode() {
+    async fn test_patches_search() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
+        let ctx = crate::test::seed_search(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
 
@@ -4562,8 +3530,8 @@ mod routes {
         assert_eq!(response.json().await, json!([]));
     }
 
-    fn seed_meili_with_filter_fields(dir: &std::path::Path) -> crate::api::Context {
-        crate::test::seed_meili_with(dir, |fake, _doc| {
+    fn seed_search_with_filter_fields(dir: &std::path::Path) -> crate::api::Context {
+        crate::test::seed_search_with(dir, |fake, _doc| {
             let me = fake.issues[0].author_did;
             fake.issues[0].assignee_dids = vec![me];
             fake.issues[0].labels = vec!["bug".to_string(), "ui".to_string()];
@@ -4572,9 +3540,9 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_issues_search_filters_meili_mode() {
+    async fn test_issues_search_filters() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = seed_meili_with_filter_fields(tmp.path());
+        let ctx = seed_search_with_filter_fields(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
         let nid = DID.trim_start_matches("did:key:");
@@ -4610,9 +3578,9 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn test_patches_search_filters_meili_mode() {
+    async fn test_patches_search_filters() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = seed_meili_with_filter_fields(tmp.path());
+        let ctx = seed_search_with_filter_fields(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
 
@@ -4635,7 +3603,7 @@ mod routes {
     #[tokio::test]
     async fn test_issues_search_returns_match_segments() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
+        let ctx = crate::test::seed_search(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
 
@@ -4662,7 +3630,7 @@ mod routes {
     #[tokio::test]
     async fn test_issues_search_reports_comment_context() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
+        let ctx = crate::test::seed_search(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
 
@@ -4681,7 +3649,7 @@ mod routes {
     #[tokio::test]
     async fn test_patches_search_returns_match_segments() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
+        let ctx = crate::test::seed_search(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
 
@@ -4695,9 +3663,31 @@ mod routes {
     }
 
     #[tokio::test]
+    async fn test_cob_search_skips_hits_missing_from_the_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = crate::test::seed_search_with(tmp.path(), |fake, _doc| {
+            for docs in [&mut fake.issues, &mut fake.patches] {
+                let mut unknown = docs[0].clone();
+                unknown.cob_id = "0000000000000000000000000000000000000001".to_string();
+                docs.insert(0, unknown);
+            }
+        });
+        let app =
+            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
+
+        for (path, id) in [("issues", ISSUE_ID), ("patches", PATCH_ID)] {
+            let response = get(&app, format!("/repos/{RID}/{path}/search")).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let body = response.json().await;
+            assert_eq!(body.as_array().unwrap().len(), 1, "{path}");
+            assert_eq!(body[0]["id"], json!(id), "{path}");
+        }
+    }
+
+    #[tokio::test]
     async fn test_cob_search_routes_win_over_cob_ids() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
+        let ctx = crate::test::seed_search(tmp.path());
         let app =
             super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
 
@@ -4706,18 +3696,6 @@ mod routes {
             assert_eq!(response.status(), StatusCode::OK, "{path}");
             assert_eq!(response.json().await, json!([]), "{path}");
         }
-    }
-
-    #[tokio::test]
-    async fn test_jobs_meili_mode() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-
-        let response = get(&app, format!("/repos/{RID}/jobs/{HEAD}")).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.json().await, json!([]));
     }
 
     #[tokio::test]
@@ -4773,33 +3751,6 @@ mod routes {
         }
 
         let response = get(&app, "/repos?show=pinned").await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let repos = response.json().await;
-        assert_eq!(repos.as_array().unwrap().len(), 1);
-        assert_eq!(repos[0]["rid"], json!(RID));
-    }
-
-    #[tokio::test]
-    async fn test_repos_pinned_meili_mode() {
-        use radicle::identity::RepoId;
-        use std::str::FromStr;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed_meili(tmp.path());
-
-        ctx.web_config()
-            .update(|c| {
-                c.pinned.repositories.insert(RepoId::from_str(RID).unwrap());
-                c.pinned
-                    .repositories
-                    .insert(RepoId::from_str("rad:z4GypKmh1gkEfmkXtarcYnkvtFUfE").unwrap());
-            })
-            .await;
-
-        let app =
-            super::router(ctx).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080))));
-        let response = get(&app, "/repos?show=pinned").await;
-
         assert_eq!(response.status(), StatusCode::OK);
         let repos = response.json().await;
         assert_eq!(repos.as_array().unwrap().len(), 1);

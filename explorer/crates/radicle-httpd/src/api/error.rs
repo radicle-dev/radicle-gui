@@ -110,41 +110,15 @@ pub enum Error {
     #[error(transparent)]
     Node(#[from] radicle::node::Error),
 
-    /// The configured search backend is unreachable or serving
-    /// incompatible documents.
-    #[error("search backend unavailable")]
-    SearchUnavailable,
-
-    /// A call to the search backend failed. Kept distinct from
-    /// [`Error::SearchUnavailable`] (backend not configured) purely so the
-    /// underlying cause is preserved for logging; both map to the same
-    /// client-facing 503 response.
+    /// A call to the search backend failed. The cause is kept for logging;
+    /// clients get a 503, or a 400 for a page past the hit cap.
     #[error("search backend unavailable")]
     SearchFailed(#[from] radicle_search::query::SearchError),
 
-    /// The active source cannot serve search routes (sqlite mode).
-    #[error("search is not supported by this node's source")]
+    /// No search backend is configured, so issue, patch and release search
+    /// are not available.
+    #[error("search is not available on this node")]
     SearchNotSupported,
-}
-
-impl Error {
-    /// Whether this error belongs to the not-found family. Mirrors exactly
-    /// the variants [`IntoResponse::into_response`] maps to
-    /// [`StatusCode::NOT_FOUND`], so callers that need to special-case
-    /// not-found (e.g. skipping a row rather than failing a listing) stay in
-    /// sync with the response classification.
-    pub(crate) fn is_not_found(&self) -> bool {
-        match self {
-            Error::NotFound => true,
-            Error::CobStore(radicle::cob::store::Error::NotFound(_, _)) => true,
-            Error::Surf(e) => surf_not_found_message(e).is_some(),
-            Error::Git2(e) => e.is_not_found(),
-            Error::Storage(e) => e.is_not_found(),
-            Error::Repository(e) => e.is_not_found(),
-            Error::StorageRef(e) => e.is_not_found(),
-            _ => false,
-        }
-    }
 }
 
 impl IntoResponse for Error {
@@ -167,7 +141,6 @@ impl IntoResponse for Error {
         };
         let busy = matches!(self, Error::Busy);
         let (status, msg) = match self {
-            Error::SearchUnavailable => return service_unavailable(),
             Error::SearchFailed(e @ radicle_search::query::SearchError::TooDeep) => {
                 (StatusCode::BAD_REQUEST, Some(e.to_string()))
             }
@@ -242,30 +215,6 @@ mod tests {
             .contains_key(axum::http::header::RETRY_AFTER));
     }
 
-    #[tokio::test]
-    async fn search_unavailable_maps_to_503() {
-        let response = Error::SearchUnavailable.into_response();
-
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "5");
-        assert_eq!(
-            response.headers().get(header::CONTENT_TYPE).unwrap(),
-            "application/json"
-        );
-
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "error": "search backend unavailable",
-                "code": 503
-            })
-        );
-    }
-
     #[test]
     fn search_error_conversion_preserves_source() {
         use std::error::Error as _;
@@ -332,7 +281,7 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({
-                "error": "search is not supported by this node's source",
+                "error": "search is not available on this node",
                 "code": 501
             })
         );

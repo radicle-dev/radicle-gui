@@ -661,7 +661,7 @@ async function getRepoNode(api: HttpdClient): Promise<RepoNodeInfo> {
     id: node.id,
     avatarUrl: node.avatarUrl,
     releases: httpd.releases,
-    search: httpd.source === "meilisearch",
+    search: httpd.cobSearch === true,
   };
 }
 

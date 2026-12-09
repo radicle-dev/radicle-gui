@@ -123,7 +123,7 @@ describe("repo", () => {
   });
 
   test.skipIf(!useLocalHttpd)(
-    "#searchIssues(rid, { q }) answers 501 in sqlite mode",
+    "#searchIssues(rid, { q }) answers 501 without a search index",
     async () => {
       await expect(
         api.repo.searchIssues(cobRid, {
@@ -137,7 +137,7 @@ describe("repo", () => {
   );
 
   test.skipIf(!useLocalHttpd)(
-    "#searchPatches(rid, { q }) answers 501 in sqlite mode",
+    "#searchPatches(rid, { q }) answers 501 without a search index",
     async () => {
       await expect(
         api.repo.searchPatches(cobRid, {

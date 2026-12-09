@@ -5,9 +5,10 @@ maintains seven Meilisearch indexes that `radicle-httpd` can use to serve fast,
 typo-tolerant repo listings and full-text search.
 
 When configured, httpd routes `/repos?sort=activity|seeding` and
-`/repos/search?q=…` through the index. In the default `sqlite` mode, when absent
-or unreachable, httpd transparently falls back to its built-in storage walk — no
-configuration on the client side, no API contract changes.
+`/repos/search?q=…` through the index, and serves issue, patch and release
+search from it. When the index is absent or unreachable, repo listings and repo
+search fall back to httpd's built-in storage walk. Everything else httpd serves
+from the node's storage and databases, with or without the index.
 
 ## Indexes
 
@@ -171,18 +172,15 @@ httpd reads a parallel set to decide, at runtime, whether to use the index:
 | `RADICLE_SEARCH_KEY`          | _(none)_ | Meilisearch API key.                                                                                                                                                                               |
 | `RADICLE_SEARCH_INDEX_PREFIX` | _(none)_ | Prefix prepended to each index name (e.g. `prod-` → `prod-repos`); must match the daemon's prefix. When unset, index names are `repos`, `issues`, `patches`, etc.                                  |
 | `RADICLE_SEARCH_TIMEOUT_MS`   | `500`    | Per-query timeout in milliseconds (must be a non-zero integer).                                                                                                                                    |
-| `RADICLE_HTTPD_SOURCE`        | `sqlite` | Data source for derived state: `sqlite` (default) or `meilisearch`. In meilisearch mode httpd reads only git storage and the seven indexes; SQLite is never opened; requires `RADICLE_SEARCH_URL`. |
 
-Use the same URL and key in both processes. A single `radicle-httpd` binary
-handles both modes — no build-time feature flag is involved. In the default
-`sqlite` mode, when `RADICLE_SEARCH_URL` is unset or a query to the backend
-fails or times out, httpd transparently falls back to the storage walk. In
-`meilisearch` mode there is no fallback: index-backed endpoints return 503 until
-the backend recovers. A repo in storage that has no document in the `repos`
-index (not seeded or not yet indexed) returns 404. Text search covers the first
-10,000 results: in `meilisearch` mode a request that reaches past them returns
-400, and in `sqlite` mode repo search falls back to the storage walk. Listings
-are not limited.
+Use the same URL and key in both processes. No build-time feature flag is
+involved. When `RADICLE_SEARCH_URL` is unset, or a query to the backend fails or
+times out, repo listings and repo search fall back to the storage walk. Issue,
+patch and release search have no fallback: without `RADICLE_SEARCH_URL` they
+return 501, and while the backend is unreachable they return 503. httpd loads
+each hit from the node's cob and release caches, and leaves out a hit the
+caches do not hold yet. Text search covers the first 10,000 results: a cob or
+release search that reaches past them returns 400.
 
 ## Migrating from a custom `RADICLE_SEARCH_INDEX_NAME`
 

@@ -9,14 +9,12 @@ use radicle::identity::doc::PayloadId;
 use radicle::identity::{DocAt, RepoId};
 use radicle::issue::cache::Issues as _;
 use radicle::node::routing::Store;
-use radicle::node::{Alias, AliasStore as _, NodeId};
 use radicle::patch::cache::Patches as _;
 use radicle::storage::git::Repository;
 use radicle::storage::{ReadRepository, ReadStorage};
 use radicle::{git, web, Profile};
 #[cfg(feature = "artifacts")]
 use radicle_artifact::{cache_db_path, Releases};
-use radicle_search::index::repo as search_repo;
 use tokio::sync::RwLock;
 
 pub(crate) mod backend;
@@ -30,7 +28,7 @@ pub(crate) use radicle_search::query::SearchClient;
 
 use crate::api::error::Error;
 use crate::cache::Cache;
-use crate::{Options, Source};
+use crate::Options;
 
 pub const RADICLE_HTTPD_VERSION: &str = env!("RADICLE_HTTPD_VERSION");
 
@@ -77,12 +75,9 @@ pub struct Context {
     profile: Arc<Profile>,
     cache: Option<Cache>,
     web_config: WebConfig,
-    /// The data source this context reads derived state from.
-    source: Source,
-    /// Search backend, present when configured via `RADICLE_SEARCH_URL`. In
-    /// [`Source::Sqlite`] mode, absent means listing and search fall back to
-    /// the storage walk. In [`Source::Meilisearch`] mode this is always
-    /// `Some` — construction fails fatally otherwise.
+    /// Search backend, present only when configured via
+    /// `RADICLE_SEARCH_URL`. When absent, listing and repo search fall back
+    /// to the storage walk, and cob and release search are not available.
     search: Option<Backend>,
     /// The repo aliases configured via `--alias`, mapping each alias to its
     /// [`RepoId`]. Used to resolve alias path segments to a repo and to
@@ -90,35 +85,6 @@ pub struct Context {
     repo_aliases: Arc<HashMap<String, RepoId>>,
     /// Permits for diffing commits, see [`Context::diff_permit`].
     diffs: Arc<tokio::sync::Semaphore>,
-}
-
-/// Repo metadata hydrated separately from the repo doc: seeding count, cob
-/// counts, and delegate aliases. Assembled either from SQLite reads
-/// ([`Context::repo_meta_sqlite`]) or from a repo search doc
-/// ([`Context::repo_meta_meili`]).
-pub(crate) struct RepoMeta {
-    pub seeding: usize,
-    /// `None` when the cob cache failed to open or count: the count is then
-    /// left out rather than reported as zero.
-    pub issues: Option<search_repo::IssueCounts>,
-    pub patches: Option<search_repo::PatchCounts>,
-    /// Only set for single-repo responses.
-    pub releases: Option<search_repo::ReleaseCounts>,
-    pub aliases: HashMap<NodeId, Alias>,
-}
-
-/// Build [`RepoMeta`] from a repo search doc and its delegates' aliases.
-pub(crate) fn meta_from_doc(
-    doc: &search_repo::Document,
-    aliases: HashMap<NodeId, Alias>,
-) -> RepoMeta {
-    RepoMeta {
-        seeding: doc.seeding_count as usize,
-        issues: Some(doc.issue_counts),
-        patches: Some(doc.patch_counts),
-        releases: None,
-        aliases,
-    }
 }
 
 impl Context {
@@ -133,8 +99,11 @@ impl Context {
         web_config: WebConfig,
         options: &Options,
     ) -> anyhow::Result<Self> {
-        let search = match (&options.search, options.source) {
-            (Some(cfg), _) => match SearchClient::new(
+        // Search is optional and resolved at runtime: build a client only
+        // when configured. A construction failure is non-fatal — httpd still
+        // starts and serves everything from the storage walk.
+        let search = match &options.search {
+            Some(cfg) => match SearchClient::new(
                 &cfg.url,
                 cfg.api_key.as_deref(),
                 &cfg.index_prefix,
@@ -148,9 +117,6 @@ impl Context {
                     );
                     Some(Backend::Meili(Box::new(client)))
                 }
-                Err(e) if options.source == Source::Meilisearch => {
-                    anyhow::bail!("failed to construct search backend client: {e:#}");
-                }
                 Err(e) => {
                     tracing::warn!(
                         "failed to construct search backend client, \
@@ -159,19 +125,13 @@ impl Context {
                     None
                 }
             },
-            (None, Source::Meilisearch) => {
-                anyhow::bail!(
-                    "RADICLE_HTTPD_SOURCE=meilisearch requires a search backend to be configured"
-                );
-            }
-            (None, Source::Sqlite) => None,
+            None => None,
         };
 
         Ok(Self {
             profile: profile.clone(),
             cache: options.cache.map(Cache::new),
             web_config,
-            source: options.source,
             search,
             repo_aliases: Arc::new(options.aliases.clone()),
             diffs: Arc::new(tokio::sync::Semaphore::new(Self::CONCURRENT_DIFFS)),
@@ -225,136 +185,51 @@ impl Context {
     }
 
     /// The search backend, if one is configured and reachable at startup.
-    /// `None` means listing and search use the storage walk.
+    /// `None` means listing and repo search use the storage walk.
     pub(crate) fn search(&self) -> Option<&Backend> {
         self.search.as_ref()
     }
 
-    /// The data source this context reads derived state from.
-    pub fn source(&self) -> Source {
-        self.source
-    }
-
     #[cfg(test)]
-    pub fn set_search_backend(&mut self, source: Source, backend: Backend) {
-        self.source = source;
+    pub fn set_search_backend(&mut self, backend: Backend) {
         self.search = Some(backend);
     }
 
+    /// Repo metadata for listings. Leaves out the release counts, because
+    /// they read every release of the repo.
     #[allow(clippy::result_large_err)]
-    pub(crate) fn repo_meta_sqlite(
-        &self,
-        repo: &Repository,
-        doc: &radicle::identity::Doc,
-        with_releases: bool,
-    ) -> Result<RepoMeta, error::Error> {
-        let aliases = self.profile.aliases();
-        let alias_map: HashMap<NodeId, Alias> = doc
-            .delegates()
-            .iter()
-            .filter_map(|did| {
-                let nid = *did.as_key();
-                aliases.alias(&nid).map(|a| (nid, a))
-            })
-            .collect();
-        let db = &self.profile.database()?;
-        let seeding = db.count(&repo.id()).unwrap_or_default();
-        let issues = self
-            .profile
-            .issues(repo)
-            .ok()
-            .and_then(|i| i.counts().ok())
-            .map(|c| search_repo::IssueCounts {
-                open: c.open,
-                closed: c.closed,
-            });
-        let patches = self
-            .profile
-            .patches(repo)
-            .ok()
-            .and_then(|p| p.counts().ok())
-            .map(|c| search_repo::PatchCounts {
-                open: c.open,
-                draft: c.draft,
-                archived: c.archived,
-                merged: c.merged,
-            });
-        let releases = if with_releases {
-            release_counts(repo, &self.profile)
-        } else {
-            None
-        };
-        Ok(RepoMeta {
-            seeding,
-            issues,
-            patches,
-            releases,
-            aliases: alias_map,
-        })
+    pub fn repo_info(&self, repo: &Repository, doc: DocAt) -> Result<repo::Info, error::Error> {
+        self.build_repo_info(repo, doc, false)
     }
 
-    pub(crate) async fn aliases_for(
-        &self,
-        nids: Vec<NodeId>,
-    ) -> Result<std::collections::HashMap<NodeId, radicle::node::Alias>, error::Error> {
-        match self.source() {
-            crate::Source::Meilisearch => Ok(self
-                .search()
-                .ok_or(error::Error::SearchUnavailable)?
-                .get_aliases(&nids)
-                .await?),
-            crate::Source::Sqlite => {
-                use radicle::node::AliasStore as _;
-                let ctx = self.clone();
-                blocking(move || {
-                    let aliases = ctx.profile.aliases();
-                    Ok(nids
-                        .into_iter()
-                        .filter_map(|nid| aliases.alias(&nid).map(|alias| (nid, alias)))
-                        .collect())
-                })
-                .await
-            }
-        }
-    }
-
-    pub(crate) async fn repo_meta_meili(
-        &self,
-        rid: RepoId,
-    ) -> Result<Option<RepoMeta>, error::Error> {
-        let Some(backend) = self.search() else {
-            return Err(error::Error::SearchUnavailable);
-        };
-        let Some(doc) = backend.get_repo_doc(rid).await? else {
-            return Ok(None);
-        };
-        let nids = unique_nids(doc.delegates.iter().map(|did| *did.as_key()));
-        let aliases = backend.get_aliases(&nids).await?;
-        let mut meta = meta_from_doc(&doc, aliases);
-        if cfg!(feature = "artifacts") {
-            meta.releases = doc.release_counts;
-        }
-        Ok(Some(meta))
-    }
-
-    /// Repo metadata assembled from git storage and `meta`. The release
-    /// counts are reported only when `meta` carries them, which callers
-    /// limit to single-repo responses, because counting reads every release.
+    /// Repo metadata for a single repo, with the release counts.
     #[allow(clippy::result_large_err)]
-    pub fn repo_info(
+    pub fn repo_info_with_releases(
         &self,
         repo: &Repository,
         doc: DocAt,
-        meta: RepoMeta,
+    ) -> Result<repo::Info, error::Error> {
+        self.build_repo_info(repo, doc, true)
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn build_repo_info(
+        &self,
+        repo: &Repository,
+        doc: DocAt,
+        with_releases: bool,
     ) -> Result<repo::Info, error::Error> {
         let DocAt { doc, .. } = doc;
         let rid = repo.id();
 
+        let aliases = self.profile.aliases();
         let delegates = doc
             .delegates()
             .iter()
-            .map(|did| json::Author::new(did).as_json(&meta.aliases))
+            .map(|did| json::Author::new(did).as_json(&aliases))
             .collect::<Vec<_>>();
+        let db = &self.profile.database()?;
+        let seeding = db.count(&rid).unwrap_or_default();
 
         // Heartwood resolves this from the `xyz.radicle.crefs` symbolic HEAD,
         // falling back to the project payload, so it works for repos that have
@@ -373,13 +248,16 @@ impl Context {
         // Counts are computed rather than declared, so they can differ between
         // seeds. A count this node cannot determine is omitted: zero is a claim
         // we would not be entitled to make.
-        let RepoMeta {
-            seeding,
-            issues,
-            patches,
-            releases,
-            ..
-        } = meta;
+        let patches = self
+            .profile
+            .patches(repo)
+            .ok()
+            .and_then(|patches| patches.counts().ok());
+        let issues = self
+            .profile
+            .issues(repo)
+            .ok()
+            .and_then(|issues| issues.counts().ok());
 
         let mut cobs = json!({});
         if let Some(issues) = &issues {
@@ -388,8 +266,8 @@ impl Context {
         if let Some(patches) = &patches {
             cobs["patches"] = json!(patches);
         }
-        if let Some(releases) = &releases {
-            cobs["releases"] = json!(releases);
+        if with_releases {
+            add_releases_count(&mut cobs, repo, &self.profile);
         }
 
         // Compat: older clients read the counts and the head from inside the
@@ -476,38 +354,29 @@ impl Context {
     }
 }
 
-/// The bucketed release counts of a repo, read through the release cache, or
-/// `None` when this node cannot determine them.
+/// Add the bucketed release counts to a repo's `cobs` object. A count this
+/// node cannot determine is omitted, like the issue and patch counts.
 #[cfg(feature = "artifacts")]
-fn release_counts(repo: &Repository, profile: &Profile) -> Option<search_repo::ReleaseCounts> {
-    let releases = Releases::open_cached(repo, cache_db_path(profile.cobs())).ok()?;
-    releases.counts().ok().map(bucketed)
+fn add_releases_count(cobs: &mut Value, repo: &Repository, profile: &Profile) {
+    let Some(counts) = Releases::open_cached(repo, cache_db_path(profile.cobs()))
+        .ok()
+        .and_then(|releases| releases.counts().ok())
+    else {
+        return;
+    };
+
+    cobs["releases"] = json!({
+        "delegate": counts.delegate,
+        "delegateRedacted": counts.delegate_redacted,
+        "other": counts.other,
+        "otherRedacted": counts.other_redacted,
+    });
 }
 
-#[cfg(feature = "artifacts")]
-fn bucketed(counts: radicle_artifact::ReleaseCounts) -> search_repo::ReleaseCounts {
-    search_repo::ReleaseCounts {
-        delegate: counts.delegate,
-        delegate_redacted: counts.delegate_redacted,
-        other: counts.other,
-        other_redacted: counts.other_redacted,
-    }
-}
-
-/// Without artifact support there is no release store, so the counts are
-/// left out. Their absence is how clients learn this node cannot serve
-/// releases.
+/// Without artifact support there is no release store, so the key is omitted.
+/// Its absence is how clients learn this node cannot serve releases.
 #[cfg(not(feature = "artifacts"))]
-fn release_counts(_repo: &Repository, _profile: &Profile) -> Option<search_repo::ReleaseCounts> {
-    None
-}
-
-pub(crate) fn unique_nids(nids: impl IntoIterator<Item = NodeId>) -> Vec<NodeId> {
-    nids.into_iter()
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
+fn add_releases_count(_cobs: &mut Value, _repo: &Repository, _profile: &Profile) {}
 
 /// Run a blocking closure on the blocking thread pool.
 ///
@@ -820,72 +689,6 @@ mod tests {
 
     use crate::test;
 
-    #[test]
-    fn meta_from_doc_maps_counts_and_seeding() {
-        use radicle::storage::{ReadRepository as _, ReadStorage as _};
-        use radicle_search::index::repo::{Activity, IssueCounts, PatchCounts};
-        use std::str::FromStr;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed(tmp.path());
-        let rid = radicle::identity::RepoId::from_str(crate::test::RID).unwrap();
-        let repo = ctx.profile().storage.repository(rid).unwrap();
-        let identity = repo.identity_doc().unwrap();
-
-        let doc = radicle_search::index::repo::Document::new(
-            rid,
-            &identity.doc,
-            Activity::empty(),
-            7,
-            IssueCounts { open: 2, closed: 1 },
-            PatchCounts {
-                open: 1,
-                draft: 0,
-                archived: 0,
-                merged: 3,
-            },
-            Default::default(),
-        )
-        .unwrap();
-
-        let meta = super::meta_from_doc(&doc, Default::default());
-
-        assert_eq!(meta.seeding, 7);
-        assert_eq!(meta.issues.unwrap().open, 2);
-        assert_eq!(meta.patches.unwrap().merged, 3);
-        assert!(meta.aliases.is_empty());
-    }
-
-    #[test]
-    fn repo_meta_sqlite_drops_project_meta_on_cob_cache_failure() {
-        use radicle::storage::{ReadRepository as _, ReadStorage as _};
-        use std::str::FromStr;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = crate::test::seed(tmp.path());
-        let rid = radicle::identity::RepoId::from_str(crate::test::RID).unwrap();
-        let repo = ctx.profile().storage.repository(rid).unwrap();
-        let doc = repo.identity_doc().unwrap();
-
-        let cobs_dir = ctx.profile().home.cobs();
-        for entry in std::fs::read_dir(&cobs_dir).unwrap().flatten() {
-            let name = entry.file_name();
-            if name.to_string_lossy().ends_with(".db") {
-                std::fs::write(entry.path(), b"not a sqlite database").unwrap();
-            }
-        }
-
-        let meta = ctx.repo_meta_sqlite(&repo, &doc.doc, false).unwrap();
-        assert!(meta.issues.is_none());
-        assert!(meta.patches.is_none());
-
-        let info = ctx.repo_info(&repo, doc, meta).unwrap();
-        let project = &info.payloads[&radicle::identity::doc::PayloadId::project()];
-        assert!(project.get("meta").is_none());
-        assert!(info.cobs.get("issues").is_none());
-        assert!(info.cobs.get("patches").is_none());
-    }
-
     #[tokio::test]
     async fn test_v1_serves_the_api() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1068,8 +871,7 @@ mod tests {
             let rid = RepoId::from_str(test::RID).unwrap();
 
             let (repo, doc) = ctx.repo(rid).unwrap();
-            let meta = ctx.repo_meta_sqlite(&repo, &doc.doc, false).unwrap();
-            let info = ctx.repo_info(&repo, doc, meta).unwrap();
+            let info = ctx.repo_info(&repo, doc).unwrap();
 
             assert!(info.refs.tags.is_empty());
             assert!(info.refs.refs.contains_key(r("refs/heads/master")));

@@ -5,8 +5,6 @@ import {
   radArtifact,
   registerArtifact,
   syncFrom,
-  waitForRelease,
-  waitForRepoMeta,
 } from "@tests/support/repo.js";
 import {
   releaseCountsOnlyLocal,
@@ -24,7 +22,6 @@ test.describe(() => {
     });
     await registerArtifact(peer, repoFolder, { name: "binary" });
 
-    await waitForRepoMeta(peer, rid, meta => meta.releases === 1);
     await page.goto(`${peer.uiUrl()}/${rid}`);
     await page.getByRole("link", { name: "Releases 1" }).click();
     await expect(page).toHaveURL(`${peer.uiUrl()}/${rid}/releases`);
@@ -62,7 +59,6 @@ test.describe(() => {
     });
     await syncFrom(peer, repoFolder);
 
-    await waitForRepoMeta(peer, rid, meta => meta.releases === 2);
     await page.goto(`${peer.uiUrl()}/${rid}/releases`);
     await expect(page.locator(".release-teaser")).toHaveCount(1);
     await expect(page.getByText("eve commit")).toBeHidden();
@@ -107,7 +103,6 @@ test.describe(() => {
     });
     await syncFrom(peer, repoFolder);
 
-    await waitForRepoMeta(peer, rid, meta => meta.releases === 1);
     // Untrusted content shows only when asked for, even with nothing else.
     await page.goto(`${peer.uiUrl()}/${rid}/releases`);
     await expect(page.getByText("No releases by delegates")).toBeVisible();
@@ -124,7 +119,6 @@ test.describe(() => {
     });
     await registerArtifact(peer, repoFolder, { name: "binary" });
 
-    await waitForRepoMeta(peer, rid, meta => meta.releases === 1);
     await page.goto(`${peer.uiUrl()}/${rid}/releases?scope=untrusted`);
     await page.getByRole("link", { name: "Delegates 1" }).click();
     await expect(page).toHaveURL(`${peer.uiUrl()}/${rid}/releases`);
@@ -155,12 +149,6 @@ test.describe(() => {
       "Compromised build",
     ]);
 
-    await waitForRelease(
-      peer,
-      rid,
-      releaseId,
-      r => r.artifacts[0]?.redactions.length === 1,
-    );
     await page.goto(`${peer.uiUrl()}/${rid}/releases`);
     await expect(page.getByText("No releases", { exact: true })).toBeVisible();
 
