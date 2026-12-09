@@ -42,6 +42,8 @@ radicle-search = { path = "../radicle-search" }
 radicle-surf = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
+# The same version as `radicle` uses, which links the SQLite library.
+sqlite = { version = "0.37.0" }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "process", "io-util"] }
 tokio-util = { version = "0.7.18", default-features = false, features = ["io"] }

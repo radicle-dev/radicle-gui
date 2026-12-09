@@ -18,6 +18,7 @@ use radicle_artifact::{cache_db_path, Releases};
 use tokio::sync::RwLock;
 
 mod error;
+mod job_index;
 mod json;
 pub(crate) mod query;
 mod v1;
@@ -83,6 +84,10 @@ pub struct Context {
     repo_aliases: Arc<HashMap<String, RepoId>>,
     /// Permits for diffing commits, see [`Context::diff_permit`].
     diffs: Arc<tokio::sync::Semaphore>,
+    /// Locks for filling job indexes, see [`Context::job_fills`].
+    job_fills: Arc<job_index::JobFills>,
+    /// Permits for looking up jobs, see [`Context::job_lookup_permit`].
+    job_lookups: Arc<tokio::sync::Semaphore>,
 }
 
 impl Context {
@@ -91,6 +96,12 @@ impl Context {
     /// this bounds httpd's memory under many concurrent requests for large
     /// diffs.
     const CONCURRENT_DIFFS: usize = 4;
+
+    /// The number of job lookups run at the same time. Each one takes about
+    /// 40 MiB on a repository with 10,000 jobs, mostly for listing its job
+    /// refs, so this bounds httpd's memory under many concurrent requests for
+    /// jobs.
+    const CONCURRENT_JOB_LOOKUPS: usize = 8;
 
     pub fn new(
         profile: Arc<Profile>,
@@ -133,7 +144,34 @@ impl Context {
             search,
             repo_aliases: Arc::new(options.aliases.clone()),
             diffs: Arc::new(tokio::sync::Semaphore::new(Self::CONCURRENT_DIFFS)),
+            job_fills: Arc::default(),
+            job_lookups: Arc::new(tokio::sync::Semaphore::new(Self::CONCURRENT_JOB_LOOKUPS)),
         })
+    }
+
+    /// The locks that serialise job lookups on a repository until its job
+    /// index is filled.
+    pub(crate) fn job_fills(&self) -> &job_index::JobFills {
+        &self.job_fills
+    }
+
+    /// Wait for a permit to look up jobs, or fail with [`error::Error::Busy`]
+    /// after [`Context::DIFF_PERMIT_TIMEOUT`]. The permit is held until it is
+    /// dropped, so a request whose client disconnects keeps it while its
+    /// blocking task runs.
+    #[allow(clippy::result_large_err)]
+    pub(crate) async fn job_lookup_permit(
+        &self,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, error::Error> {
+        match tokio::time::timeout(
+            Self::DIFF_PERMIT_TIMEOUT,
+            self.job_lookups.clone().acquire_owned(),
+        )
+        .await
+        {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) | Err(_) => Err(error::Error::Busy),
+        }
     }
 
     /// How long a request waits for a permit to diff commits before it
