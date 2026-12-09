@@ -2781,6 +2781,7 @@ dependencies = [
  "radicle-surf",
  "serde",
  "serde_json",
+ "sqlite",
  "tempfile",
  "thiserror 2.0.19",
  "tokio",
@@ -2796,7 +2797,6 @@ dependencies = [
 [[package]]
 name = "radicle-job"
 version = "0.6.0"
-source = "git+https://seed.radicle.dev/z2UcCU1LgMshWvXj6hXSDDrwB8q8M/z6MkwPUeUS2fJMfc2HZN1RQTQcTTuhw4HhPySB8JeUg2mVvx?branch=patches%2Fda55667860741ee221483fc42fa7cbbb58e0cfc2#77cf8fb415f1f9026fb8a0bd5ef807eca54f69d4"
 dependencies = [
  "chrono",
  "clap",

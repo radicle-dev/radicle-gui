@@ -39,6 +39,12 @@
 - **Concurrent diff limit**: At most 4 commit, diff and diff stats requests
   compute diffs at the same time. Others wait up to 10 seconds, then get a 503
   with `Retry-After`
+- **Job index**: The jobs endpoint finds the jobs of a commit through an index
+  of jobs by commit that httpd keeps in `jobs.db`, in the COBs directory of the
+  profile, instead of evaluating every job of the repository. A request gets a
+  503 with `Retry-After` when other processes keep the index locked. When the
+  index can't be used, e.g., when it is corrupt, httpd logs a warning and reads
+  the root of every job instead; deleting `jobs.db` rebuilds it
 
 ## radicle-httpd + radicle-search 0.31.0
 

@@ -58,6 +58,10 @@ pub enum Error {
     #[error(transparent)]
     CachePatch(#[from] radicle::cob::patch::cache::Error),
 
+    /// Job index error.
+    #[error(transparent)]
+    JobIndex(#[from] radicle_job::index::JobIndexError<crate::api::job_index::JobDbError>),
+
     /// Cob store error.
     #[error(transparent)]
     CobStore(#[from] radicle::cob::store::Error),
@@ -118,10 +122,18 @@ impl IntoResponse for Error {
             Error::Surf(e) => surf_not_found_message(e),
             _ => None,
         };
-        let busy = matches!(self, Error::Busy);
+        let busy = match &self {
+            Error::Busy => true,
+            Error::JobIndex(radicle_job::index::JobIndexError::Index(err)) => err.is_busy(),
+            _ => false,
+        };
         let (status, msg) = match self {
             Error::NotFound => (StatusCode::NOT_FOUND, None),
             Error::Busy => (StatusCode::SERVICE_UNAVAILABLE, Some(message)),
+            Error::JobIndex(_) if busy => {
+                tracing::debug!("Error: {message}");
+                (StatusCode::SERVICE_UNAVAILABLE, None)
+            }
             Error::CobStore(e @ radicle::cob::store::Error::NotFound(_, _)) => {
                 (StatusCode::NOT_FOUND, Some(e.to_string()))
             }
@@ -175,6 +187,23 @@ mod tests {
     fn not_found_maps_to_404() {
         let response = Error::NotFound.into_response();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn locked_job_index_maps_to_503_with_retry_after() {
+        // SQLITE_BUSY_RECOVERY, an extended code of SQLITE_BUSY.
+        let err = sqlite::Error {
+            code: Some(261),
+            message: None,
+        };
+        let err = radicle_job::index::JobIndexError::Index(
+            crate::api::job_index::JobDbError::Database(err),
+        );
+        let response = Error::JobIndex(err).into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(response
+            .headers()
+            .contains_key(axum::http::header::RETRY_AFTER));
     }
 
     #[test]

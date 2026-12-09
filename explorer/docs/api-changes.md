@@ -51,6 +51,13 @@ Explorer supports httpd 0.28.0 and newer, set by `minimumSupportedVersion` in
   it as a failed request.
 - Read by: client.
 
+### Job index
+
+- Changed in place: `/repos/:rid/jobs/:sha` returns 503 with `Retry-After` when
+  other processes keep the job index locked. Older clients show it as a failed
+  request.
+- Read by: client.
+
 ## 0.31.0
 
 ### API at `/api`

@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::Json;
@@ -8,9 +10,11 @@ use uuid::Uuid;
 use radicle::git::Oid;
 use radicle::identity::{Did, RepoId};
 use radicle::node::{Alias, AliasStore};
+use radicle_job::index::{JobIndexError, NoJobIndex};
 use radicle_job::JobId;
 
 use crate::api::error::Error as ApiError;
+use crate::api::job_index::JobDb;
 use crate::api::Context;
 use crate::axum_extra::Path;
 
@@ -106,6 +110,9 @@ pub trait FindJobs {
     }
 }
 
+/// Whether a failed job index was logged as a warning.
+static WARNED: AtomicBool = AtomicBool::new(false);
+
 pub struct JobsSource<'a> {
     ctx: &'a Context,
     rid: RepoId,
@@ -115,9 +122,27 @@ impl FindJobs for JobsSource<'_> {
     fn find_by_commit(&self, oid: Oid) -> Result<Vec<(JobId, radicle_job::Job)>, ApiError> {
         let (repo, _) = self.ctx.repo(self.rid)?;
         let store = radicle_job::Jobs::open(&repo, radicle::cob::store::access::ReadOnly)?;
-        let iter = radicle_job::Jobs::find_by_commit(&store, oid)?;
+        let indexed = JobDb::open(self.ctx.profile.cobs())
+            .map_err(JobIndexError::Index)
+            .and_then(|mut index| store.indexed(&mut index));
 
-        Ok(iter.collect::<Result<_, _>>()?)
+        let jobs = match indexed {
+            Ok(jobs) => jobs,
+            Err(JobIndexError::Index(err)) if !err.is_busy() => {
+                if WARNED.swap(true, Ordering::Relaxed) {
+                    tracing::debug!("Job index failed, reading the root of every job: {err}");
+                } else {
+                    tracing::warn!("Job index failed, reading the root of every job: {err}");
+                }
+                store.indexed(&mut NoJobIndex).map_err(|err| match err {
+                    JobIndexError::Refs(err) => JobIndexError::Refs(err),
+                    JobIndexError::Index(never) => match never {},
+                })?
+            }
+            Err(err) => return Err(err.into()),
+        };
+
+        Ok(jobs.find_by_commit(oid))
     }
 }
 
@@ -174,6 +199,45 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "oid": oid, "runs": runs })).unwrap();
 
         (JobId::from_str(job_id).unwrap(), job)
+    }
+
+    #[tokio::test]
+    async fn jobs_are_found_with_and_without_the_index() {
+        use radicle::cob::store::access::WriteAs;
+        use radicle::crypto::{Seed, SigningKey};
+        use radicle::storage::ReadStorage;
+
+        use crate::test::{get, seed, HEAD, RID};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let signer = SigningKey::from_seed(Seed::new([0xff; 32]));
+        let id = {
+            let repo = ctx
+                .profile
+                .storage
+                .repository(RID.parse().unwrap())
+                .unwrap();
+            let mut jobs = radicle_job::Jobs::open(&repo, WriteAs::new(&signer)).unwrap();
+            let mut job = jobs.create(HEAD.parse().unwrap()).unwrap();
+            job.run(Uuid::new_v4(), "https://ci.example/1".parse().unwrap())
+                .unwrap();
+            job.id
+        };
+        let db = ctx.profile.cobs().join("jobs.db");
+        let app = super::super::router(ctx);
+        let path = format!("/repos/{RID}/jobs/{HEAD}");
+
+        assert!(!db.exists());
+        let response = get(&app, &path).await;
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(response.json().await[0]["jobId"], id.to_string());
+        assert!(db.exists());
+
+        std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
+        let response = get(&app, &path).await;
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(response.json().await[0]["jobId"], id.to_string());
     }
 
     #[test]

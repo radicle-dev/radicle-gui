@@ -18,6 +18,7 @@ use radicle_artifact::{cache_db_path, Releases};
 use tokio::sync::RwLock;
 
 mod error;
+mod job_index;
 mod json;
 pub(crate) mod query;
 mod v1;
