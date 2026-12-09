@@ -50,8 +50,7 @@ export function batch(delay: number, jobs: boolean): (affected: Key[]) => void {
 
 // A fetch often updates many refs in a burst, so invalidations are batched.
 const invalidateBatched = batch(100, false);
-// Listing CI jobs scans every job in the repository, and a running
-// job updates often, so job lists refresh at most every few seconds.
+// A running job updates often, so job lists refresh at most every few seconds.
 const invalidateJobs = batch(5_000, true);
 
 // Whether the repository list shows `rid` as arrived.

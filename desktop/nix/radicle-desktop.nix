@@ -37,7 +37,7 @@ rustPlatform.buildRustPackage rec {
   cargoDeps = rustPlatform.importCargoLock {
     lockFile = ./../Cargo.lock;
     outputHashes = {
-      "radicle-job-0.6.0" = "sha256-sdi3kksARVTFenqQq4dsgg499zwYk4V7tN4shg07aX8=";
+      "radicle-job-0.6.0" = "sha256-tOJCu/XbVA6wJYIKw8KWJl927Mbn6A9b8cEsQt1g120=";
     };
   };
 

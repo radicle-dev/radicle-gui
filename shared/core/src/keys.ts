@@ -30,6 +30,8 @@ export const keys = {
   releaseCount: (rid: string) => ["repo", rid, "releases", "count"] as const,
   boards: (rid: string) => ["repo", rid, "boards"] as const,
   jobs: (rid: string) => ["repo", rid, "jobs"] as const,
+  commitJobs: (rid: string, commit: string) =>
+    ["repo", rid, "jobs", commit] as const,
   repos: () => ["repos"] as const,
   // The repository list for one scope, with the seeded repositories that
   // haven't arrived yet.
@@ -41,7 +43,6 @@ export const keys = {
   notificationList: () => ["notifications", "list"] as const,
 };
 
-// Lists of CI jobs, which scanning every job COB of a repository builds.
 export function isJobsKey(key: Key): boolean {
   return key[0] === "repo" && key[2] === "jobs";
 }

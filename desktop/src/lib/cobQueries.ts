@@ -10,6 +10,7 @@ import type { Thread } from "@bindings/cob/thread/Thread";
 import type { Identity } from "@bindings/identity/Identity";
 import type { AdoptState } from "@bindings/repo/AdoptState";
 import type { BranchState } from "@bindings/repo/BranchState";
+import type { Job } from "@bindings/repo/Job";
 import type { RepoInfo } from "@bindings/repo/RepoInfo";
 import type { RepoSummary } from "@bindings/repo/RepoSummary";
 import type { Key } from "@radicle-gui/core/keys";
@@ -19,7 +20,7 @@ import { isJobsKey, keys } from "@radicle-gui/core/keys";
 import { get } from "svelte/store";
 
 import { nodeEvents } from "@app/lib/events";
-import { invoke } from "@app/lib/invoke";
+import { invoke, jobsByCommit } from "@app/lib/invoke";
 import { queryClient } from "@app/lib/query";
 
 export interface RepoList {
@@ -37,6 +38,18 @@ export function repoList(scope: string): QueryOptions<RepoList> {
       ]);
       return { repos, seededNotReplicated };
     },
+  };
+}
+
+export function commitJobs(
+  rid: string,
+  commit: string,
+  nodeEvents: boolean,
+): QueryOptions<Job[]> {
+  return {
+    queryKey: keys.commitJobs(rid, commit),
+    queryFn: () => jobsByCommit(rid, commit),
+    staleTime: nodeEvents ? Infinity : 30_000,
   };
 }
 

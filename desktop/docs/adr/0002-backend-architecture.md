@@ -46,8 +46,10 @@ module in `radicle-types/src/domain/` defines its own storage port and a generic
 ports by querying Radicle's COB cache and notifications database directly
 (read-only). Both drivers construct the services at startup and use them for the
 matching list endpoints; everything else keeps going through the ports. Releases
-are the exception: `radicle-artifact` keeps its own SQLite cache of release
-COBs, so `list_releases` reads through that instead of a domain service.
+and jobs are the exceptions: `radicle-artifact` keeps its own SQLite cache of
+release COBs, so `list_releases` reads through that, and `jobs_by_commits` keeps
+`radicle-job`'s index of jobs by commit in memory instead of going through a
+domain service.
 
 **Parity is enforced.** Every Tauri command has a matching HTTP route.
 `cargo test -p test-http-api --test parity` fails when a command, route or

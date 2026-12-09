@@ -201,20 +201,15 @@ describe("headStatus", () => {
   test("is none without a head, a listing, or jobs for the head", () => {
     expect(headStatus([job([run("a")])], undefined)).toBe("none");
     expect(headStatus([job([run("a")])], "c", true)).toBe("none");
-    expect(headStatus([job([run("a")])], "other")).toBe("none");
+    expect(headStatus([], "c")).toBe("none");
   });
 
   test("is loading until the jobs are listed", () => {
     expect(headStatus(undefined, "c")).toBe("loading");
   });
 
-  test("sums up the runs of the head's jobs only", () => {
-    const failed: Job = {
-      jobId: "other",
-      commit: "other",
-      runs: [run("b", { status: "failed" })],
-    };
-    expect(headStatus([job([run("a")]), failed], "c")).toBe("succeeded");
+  test("sums up the runs of the head's jobs", () => {
+    expect(headStatus([job([run("a")])], "c")).toBe("succeeded");
     expect(
       headStatus([job([run("a"), run("b", { status: "started" })])], "c"),
     ).toBe("started");
