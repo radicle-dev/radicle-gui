@@ -3,12 +3,12 @@
   import type { MergeState } from "@bindings/cob/patch/MergeState";
   import type { Job } from "@bindings/repo/Job";
 
-  import { keys } from "@radicle-gui/core/keys";
   import { createQuery } from "@radicle-gui/ui/lib/query.svelte";
 
   import { headStatus } from "@app/lib/ciJobs";
+  import { commitJobs } from "@app/lib/cobQueries";
   import { nodeEvents, nodeRunning } from "@app/lib/events";
-  import { invoke, listJobs } from "@app/lib/invoke";
+  import { invoke } from "@app/lib/invoke";
   import { describeMergeError, loadMergeState } from "@app/lib/merge";
   import { queryClient } from "@app/lib/query";
   import { authorForNodeId, formatOid, publicKeyFromDid } from "@app/lib/utils";
@@ -126,9 +126,7 @@
   });
 
   const jobsQuery = createQuery<Job[]>(queryClient, () => ({
-    queryKey: keys.jobs(rid),
-    queryFn: () => listJobs(rid),
-    staleTime: $nodeEvents ? Infinity : 30_000,
+    ...commitJobs(rid, head, $nodeEvents),
     enabled: expanded,
   }));
   const ciFailed = $derived(

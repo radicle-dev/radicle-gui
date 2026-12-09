@@ -8,6 +8,8 @@ const id = "d87dcfe8c2b3200e78b128d9b959cfdf7063fefe";
 describe("key classifiers", () => {
   test("job lists", () => {
     expect(isJobsKey(keys.jobs(rid))).toBe(true);
+    expect(isJobsKey(keys.commitJobs(rid, id))).toBe(true);
+    expect(keys.commitJobs(rid, id).slice(0, 3)).toEqual(keys.jobs(rid));
     expect(isJobsKey(keys.repo(rid))).toBe(false);
     expect(isJobsKey(keys.issues(rid))).toBe(false);
   });

@@ -11,8 +11,9 @@
 
   import { requestBranchState } from "@app/lib/branchStateRequest";
   import { headStatus } from "@app/lib/ciJobs";
+  import { commitJobs } from "@app/lib/cobQueries";
   import { nodeEvents, nodeRunning } from "@app/lib/events";
-  import { invoke, listJobs } from "@app/lib/invoke";
+  import { invoke } from "@app/lib/invoke";
   import {
     describeMergeError,
     loadMergeState,
@@ -96,13 +97,20 @@
 
   // The CI status of the revision's head, from the same cache as the CI
   // widget: "none" without jobs, "loading" until they are listed.
+  const head = $derived(shown?.head);
   const jobsQuery = createQuery<Job[]>(queryClient, () => ({
-    queryKey: keys.jobs(rid),
-    queryFn: () => listJobs(rid),
-    staleTime: $nodeEvents ? Infinity : 30_000,
+    ...commitJobs(rid, head ?? "", $nodeEvents),
+    enabled: head !== undefined,
   }));
+  const selectedHead = $derived(selected?.head);
+  $effect(() => {
+    const commit = selectedHead;
+    if (commit !== undefined) {
+      void queryClient.prefetchQuery(commitJobs(rid, commit, $nodeEvents));
+    }
+  });
   const ci = $derived(
-    headStatus(jobsQuery.current.data, shown?.head, jobsQuery.current.isError),
+    headStatus(jobsQuery.current.data, head, jobsQuery.current.isError),
   );
   // Whether a merge waits for a confirmation, as CI hasn't passed or other
   // delegates merged another revision.

@@ -2,7 +2,6 @@
   import type { Job } from "@bindings/repo/Job";
   import type { Snippet } from "svelte";
 
-  import { keys } from "@radicle-gui/core/keys";
   import { createQuery } from "@radicle-gui/ui/lib/query.svelte";
   import { SvelteSet } from "svelte/reactivity";
 
@@ -13,8 +12,8 @@
     statusLabel,
     totalCounts,
   } from "@app/lib/ciJobs";
+  import { commitJobs } from "@app/lib/cobQueries";
   import { nodeEvents } from "@app/lib/events";
-  import { listJobs } from "@app/lib/invoke";
   import { queryClient } from "@app/lib/query";
   import { authorForNodeId } from "@app/lib/utils";
 
@@ -38,18 +37,11 @@
   const collapsed = new SvelteSet<string>();
   let popoverExpanded: boolean = $state(false);
 
-  // Listing a commit's jobs scans every job of the repository, so the cache
-  // keeps one list of them all, shared by every chip of the repository and
-  // kept across navigations. Job updates from the node refresh it; without
-  // them, it is refetched on mount once it is 30 seconds old.
-  const jobsQuery = createQuery<Job[]>(queryClient, () => ({
-    queryKey: keys.jobs(rid),
-    queryFn: () => listJobs(rid),
-    staleTime: $nodeEvents ? Infinity : 30_000,
-  }));
+  const jobsQuery = createQuery<Job[]>(queryClient, () =>
+    commitJobs(rid, commit, $nodeEvents),
+  );
   const loadedJobs = $derived(
-    jobsQuery.current.data?.filter(job => job.commit === commit) ??
-      (jobsQuery.current.isError ? [] : undefined),
+    jobsQuery.current.data ?? (jobsQuery.current.isError ? [] : undefined),
   );
 
   function toggleNode(key: string) {

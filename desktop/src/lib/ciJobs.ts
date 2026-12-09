@@ -173,8 +173,7 @@ export function headStatus(
   if (jobs === undefined) {
     return "loading";
   }
-  const own = jobs.filter(job => job.commit === head);
-  return own.length === 0
+  return jobs.length === 0
     ? "none"
-    : aggregateStatus(totalCounts(groupJobs(own)));
+    : aggregateStatus(totalCounts(groupJobs(jobs)));
 }

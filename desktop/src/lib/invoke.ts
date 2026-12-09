@@ -18,6 +18,7 @@ import { invalidate } from "@radicle-gui/ui/lib/query.svelte";
 import * as tauri from "@tauri-apps/api/core";
 
 import { heardOfChange } from "@app/lib/cacheActivity";
+import { batchJobs } from "@app/lib/jobsBatch";
 import { queryClient } from "@app/lib/query";
 import { writtenKeys } from "@app/lib/writes";
 
@@ -189,11 +190,9 @@ export const cachedRepoCommitCount = cached(
   { max: 5_000 },
 );
 
-// Listing jobs scans every job COB in the repo, so it is slow (hundreds of ms
-// to seconds).
-export async function listJobs(rid: string): Promise<Job[]> {
-  return withTestBackend(tauri.invoke, "list_jobs", { rid });
-}
+export const jobsByCommit = batchJobs((rid, commits) =>
+  withTestBackend<Job[][]>(tauri.invoke, "jobs_by_commits", { rid, commits }),
+);
 
 async function alias(nid: string): Promise<string | null> {
   return withTestBackend(tauri.invoke, "alias", { nid });

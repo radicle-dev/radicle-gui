@@ -297,7 +297,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/artifact_binaries", post(artifact_binaries_handler))
         .route("/artifact_node_status", post(artifact_node_status_handler))
         .route("/seeded_artifacts", post(seeded_artifacts_handler))
-        .route("/list_jobs", post(jobs_handler))
+        .route("/jobs_by_commits", post(jobs_handler))
         .route("/list_boards", post(list_boards_handler))
         .route("/board_links", post(board_links_handler))
         .route("/list_notifications", post(list_notifications_handler))
@@ -1935,10 +1935,14 @@ async fn rebase_patch_handler(
 #[derive(Serialize, Deserialize)]
 struct JobsBody {
     pub rid: identity::RepoId,
+    pub commits: Vec<git::Oid>,
 }
 
-async fn jobs_handler(Ctx(ctx): Ctx, Json(JobsBody { rid }): Json<JobsBody>) -> impl IntoResponse {
-    let jobs = ctx.list_jobs(rid)?;
+async fn jobs_handler(
+    Ctx(ctx): Ctx,
+    Json(JobsBody { rid, commits }): Json<JobsBody>,
+) -> impl IntoResponse {
+    let jobs = ctx.jobs_by_commits(rid, commits)?;
 
     Ok::<_, Error>(Json(jobs))
 }

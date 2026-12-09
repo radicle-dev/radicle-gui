@@ -239,6 +239,10 @@ pub enum Error {
     #[error(transparent)]
     UrlParse(#[from] url::ParseError),
 
+    /// Job lookup by commit error.
+    #[error(transparent)]
+    JobIndex(#[from] radicle_job::index::JobIndexError<std::convert::Infallible>),
+
     /// Artifact node client error.
     #[error(transparent)]
     ArtifactClient(#[from] radicle_artifact_client::ClientError),

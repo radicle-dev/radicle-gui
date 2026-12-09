@@ -98,7 +98,7 @@ pub fn run() {
             cob::issue::issue_by_id,
             cob::issue::list_issues,
             cob::issue::rebuild_issue_cache,
-            cob::job::list_jobs,
+            cob::job::jobs_by_commits,
             cob::patch::activity_by_patch,
             cob::patch::adopt_branch,
             cob::patch::adopt_merge,
