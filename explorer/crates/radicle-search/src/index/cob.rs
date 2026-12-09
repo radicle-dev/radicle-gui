@@ -29,7 +29,6 @@ pub struct Document {
     pub author_did: Did,
     pub assignee_dids: Vec<Did>,
     pub labels: Vec<String>,
-    pub cob: String,
 }
 
 impl Document {
@@ -58,7 +57,6 @@ pub fn settings() -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
     use std::str::FromStr;
 
     #[test]
@@ -104,7 +102,6 @@ mod tests {
             .unwrap(),
             assignee_dids: vec![],
             labels: vec!["bug".to_string()],
-            cob: serde_json::json!({"marker": true}).to_string(),
         };
 
         assert_eq!(
@@ -123,83 +120,7 @@ mod tests {
                 "authorDid": "did:key:z6MkkfM3tPXNPrPevKr3uSiQtHPuwnNhu2yUVjgd2jXVsVz5",
                 "assigneeDids": [],
                 "labels": ["bug"],
-                "cob": "{\"marker\":true}",
             })
         );
-    }
-
-    fn document_with_cob(cob: serde_json::Value) -> Document {
-        let rid = radicle::identity::RepoId::from_str("rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp").unwrap();
-
-        Document {
-            v: crate::index::SCHEMA_VERSION,
-            id: doc_id(rid, "deadbeef"),
-            rid,
-            cob_id: "deadbeef".to_string(),
-            state: "open".to_string(),
-            timestamp: 1,
-            title: "t".to_string(),
-            description: "d".to_string(),
-            comments: vec![],
-            dids: vec![],
-            author_did: radicle::identity::Did::from_str(
-                "did:key:z6MkkfM3tPXNPrPevKr3uSiQtHPuwnNhu2yUVjgd2jXVsVz5",
-            )
-            .unwrap(),
-            assignee_dids: vec![
-                radicle::identity::Did::from_str(
-                    "did:key:z6MkkfM3tPXNPrPevKr3uSiQtHPuwnNhu2yUVjgd2jXVsVz5",
-                )
-                .unwrap(),
-            ],
-            labels: vec!["bug".to_string(), "ui".to_string()],
-            cob: cob.to_string(),
-        }
-    }
-
-    fn field_paths(doc: &Document) -> BTreeSet<String> {
-        fn walk(value: &serde_json::Value, prefix: &str, paths: &mut BTreeSet<String>) {
-            match value {
-                serde_json::Value::Object(fields) => {
-                    for (name, value) in fields {
-                        let path = if prefix.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{prefix}.{name}")
-                        };
-                        paths.insert(path.clone());
-                        walk(value, &path, paths);
-                    }
-                }
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        walk(item, prefix, paths);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let mut paths = BTreeSet::new();
-        walk(&serde_json::to_value(doc).unwrap(), "", &mut paths);
-        paths
-    }
-
-    #[test]
-    fn field_paths_are_the_same_whatever_the_cob_payload() {
-        let one = document_with_cob(serde_json::json!({
-            "revisions": {"1ce41ab": {"discussion": {"comments": {"9f0e3ba": {"body": "x"}}}}}
-        }));
-        let other = document_with_cob(serde_json::json!({
-            "revisions": {"7b25dcf": {"discussion": {"comments": {"c48a71d": {"body": "y"}}}}}
-        }));
-
-        assert_eq!(field_paths(&one), field_paths(&other));
-
-        let paths = field_paths(&one);
-        for key in ["authorDid", "assigneeDids", "labels"] {
-            assert!(paths.contains(key), "{key} missing from {paths:?}");
-        }
-        assert_eq!(paths.len(), 14);
     }
 }

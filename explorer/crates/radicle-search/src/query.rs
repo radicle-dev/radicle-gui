@@ -1,29 +1,22 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use meilisearch_sdk::client::Client;
 use meilisearch_sdk::documents::DocumentsQuery;
-use meilisearch_sdk::errors::ErrorCode;
 use meilisearch_sdk::indexes;
 use meilisearch_sdk::search::Selectors;
 use serde::Deserialize;
 use thiserror::Error;
 
 use radicle::identity::{Did, RepoId};
-use radicle::node::policy::{SeedPolicy, SeedingPolicy};
-use radicle::node::{Alias, NodeId};
 use radicle_artifact::trust::Scope;
 
-use crate::index::node;
 use crate::index::repo;
-use crate::index::{cob, inventory, policy, release};
+use crate::index::{cob, release};
 
 #[derive(Debug, Error)]
 pub enum SearchError {
     #[error("search query timed out")]
     Timeout,
-    #[error("document schema version mismatch (index is being rebuilt)")]
-    SchemaMismatch,
     #[error(
         "search reaches past the first {} results",
         crate::index::MAX_TOTAL_HITS
@@ -50,14 +43,6 @@ impl CobKind {
 
 pub(crate) fn index_uid(prefix: &str, base: &str) -> String {
     format!("{prefix}{base}")
-}
-
-pub(crate) fn ensure_v(v: u32) -> Result<(), SearchError> {
-    if v == crate::index::SCHEMA_VERSION {
-        Ok(())
-    } else {
-        Err(SearchError::SchemaMismatch)
-    }
 }
 
 /// Meilisearch's search route returns nothing past `maxTotalHits`, which a
@@ -126,7 +111,6 @@ fn usable_doc<D: serde::de::DeserializeOwned>(index: &str, doc: serde_json::Valu
 pub enum SortField {
     HeadCommitterTime,
     SeedingCount,
-    Rid,
 }
 
 impl SortField {
@@ -134,21 +118,8 @@ impl SortField {
         match self {
             Self::HeadCommitterTime => repo::FIELD_HEAD_COMMITTER_TIME,
             Self::SeedingCount => repo::FIELD_SEEDING_COUNT,
-            Self::Rid => repo::FIELD_RID_HEX,
         }
     }
-
-    fn direction(self) -> &'static str {
-        match self {
-            Self::HeadCommitterTime | Self::SeedingCount => "desc",
-            Self::Rid => "asc",
-        }
-    }
-}
-
-pub(crate) fn in_filter<T: std::fmt::Display>(field: &str, values: &[T]) -> String {
-    let quoted: Vec<String> = values.iter().map(|v| format!("\"{v}\"")).collect();
-    format!("{field} IN [{}]", quoted.join(", "))
 }
 
 pub(crate) fn eq_filter(field: &str, value: impl std::fmt::Display) -> String {
@@ -254,15 +225,7 @@ fn rids(docs: Vec<serde_json::Value>) -> Vec<RepoId> {
         .collect()
 }
 
-fn is_not_found(e: &meilisearch_sdk::errors::Error) -> bool {
-    matches!(
-        e,
-        meilisearch_sdk::errors::Error::Meilisearch(inner)
-            if inner.error_code == ErrorCode::DocumentNotFound
-    )
-}
-
-/// A read-only Meilisearch client over the seven indexes radicle-search
+/// A read-only Meilisearch client over the four indexes radicle-search
 /// publishes. Document construction lives in the indexer; this client
 /// only reads.
 #[derive(Clone)]
@@ -270,9 +233,6 @@ pub struct SearchClient {
     repos: indexes::Index,
     issues: indexes::Index,
     patches: indexes::Index,
-    nodes: indexes::Index,
-    policies: indexes::Index,
-    inventory: indexes::Index,
     releases: indexes::Index,
     query_timeout: Duration,
 }
@@ -294,9 +254,6 @@ impl SearchClient {
             repos: client.index(index_uid(index_prefix, "repos")),
             issues: client.index(index_uid(index_prefix, "issues")),
             patches: client.index(index_uid(index_prefix, "patches")),
-            nodes: client.index(index_uid(index_prefix, "nodes")),
-            policies: client.index(index_uid(index_prefix, "policies")),
-            inventory: client.index(index_uid(index_prefix, "inventory")),
             releases: client.index(index_uid(index_prefix, "releases")),
             query_timeout,
         })
@@ -316,7 +273,7 @@ impl SearchClient {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<RepoId>, SearchError> {
-        let sort_clause = format!("{}:{}", sort.field(), sort.direction());
+        let sort_clause = format!("{}:desc", sort.field());
         let docs = self
             .page(&self.repos, None, &sort_clause, &["rid"], offset, limit)
             .await?;
@@ -359,66 +316,6 @@ impl SearchClient {
             .run(index.get_documents_with::<serde_json::Value>(&query))
             .await?;
         Ok(page.results)
-    }
-
-    async fn get_document<D>(
-        &self,
-        index: &indexes::Index,
-        id: &str,
-    ) -> Result<Option<D>, SearchError>
-    where
-        D: serde::de::DeserializeOwned + Send + Sync + 'static,
-    {
-        match self.run(index.get_document::<D>(id)).await {
-            Ok(doc) => Ok(Some(doc)),
-            Err(SearchError::Meili(e)) if is_not_found(&e) => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    pub async fn get_repo_doc(&self, rid: RepoId) -> Result<Option<repo::Document>, SearchError> {
-        let doc: Option<repo::Document> = self.get_document(&self.repos, &rid.canonical()).await?;
-        doc.map(|d| ensure_v(d.v).map(|()| d)).transpose()
-    }
-
-    pub async fn get_repo_docs(&self, rids: &[RepoId]) -> Result<Vec<repo::Document>, SearchError> {
-        if rids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let filter = in_filter("rid", rids);
-        let mut query = DocumentsQuery::new(&self.repos);
-        query.with_filter(&filter).with_limit(rids.len());
-        let page = self
-            .run(self.repos.get_documents_with::<serde_json::Value>(&query))
-            .await?;
-        Ok(usable_docs("repos", page.results))
-    }
-
-    pub async fn get_node(&self, nid: &NodeId) -> Result<Option<node::Document>, SearchError> {
-        let doc: Option<node::Document> = self.get_document(&self.nodes, &nid.to_string()).await?;
-        doc.map(|d| ensure_v(d.v).map(|()| d)).transpose()
-    }
-
-    pub async fn get_aliases(
-        &self,
-        nids: &[NodeId],
-    ) -> Result<HashMap<NodeId, Alias>, SearchError> {
-        if nids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let filter = in_filter("nid", nids);
-        let mut query = DocumentsQuery::new(&self.nodes);
-        query.with_filter(&filter).with_limit(nids.len());
-        let page = self
-            .run(self.nodes.get_documents_with::<serde_json::Value>(&query))
-            .await?;
-        let mut aliases = HashMap::new();
-        for doc in usable_docs::<node::Document>("nodes", page.results) {
-            if let Some(alias) = doc.alias.and_then(|a| a.parse::<Alias>().ok()) {
-                aliases.insert(doc.nid, alias);
-            }
-        }
-        Ok(aliases)
     }
 
     /// Free-text search by name / description. Meilisearch ranks by its
@@ -493,45 +390,7 @@ impl SearchClient {
         Ok(usable_hits(kind.base(), result.hits))
     }
 
-    pub async fn list_cobs(
-        &self,
-        kind: CobKind,
-        rid: RepoId,
-        state: Option<&str>,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<cob::Document>, SearchError> {
-        Ok(self
-            .search_cobs(
-                kind,
-                rid,
-                "",
-                CobFilter {
-                    state,
-                    ..Default::default()
-                },
-                offset,
-                limit,
-            )
-            .await?
-            .into_iter()
-            .map(|hit| hit.doc)
-            .collect())
-    }
-
-    pub async fn get_cob(
-        &self,
-        kind: CobKind,
-        rid: RepoId,
-        oid: &str,
-    ) -> Result<Option<cob::Document>, SearchError> {
-        let doc: Option<cob::Document> = self
-            .get_document(self.cob_index(kind), &cob::doc_id(rid, oid))
-            .await?;
-        doc.map(|d| ensure_v(d.v).map(|()| d)).transpose()
-    }
-
-    pub async fn list_releases(
+    async fn list_releases(
         &self,
         rid: RepoId,
         view: ReleaseView,
@@ -550,17 +409,6 @@ impl SearchClient {
             )
             .await?;
         Ok(usable_docs("releases", docs))
-    }
-
-    pub async fn get_release(
-        &self,
-        rid: RepoId,
-        oid: &str,
-    ) -> Result<Option<release::Document>, SearchError> {
-        let doc: Option<release::Document> = self
-            .get_document(&self.releases, &cob::doc_id(rid, oid))
-            .await?;
-        doc.map(|d| ensure_v(d.v).map(|()| d)).transpose()
     }
 
     pub async fn search_releases(
@@ -596,84 +444,12 @@ impl SearchClient {
         let result = self.run(query.execute::<serde_json::Value>()).await?;
         Ok(usable_hits("releases", result.hits))
     }
-
-    pub async fn get_policy(&self, rid: RepoId) -> Result<Option<SeedingPolicy>, SearchError> {
-        let doc: Option<policy::Document> =
-            self.get_document(&self.policies, &rid.canonical()).await?;
-        doc.map(|d| ensure_v(d.v).map(|()| d.policy)).transpose()
-    }
-
-    pub async fn list_policies(&self) -> Result<Vec<SeedPolicy>, SearchError> {
-        const PAGE: usize = 1000;
-        let mut policies = Vec::new();
-        let mut offset = 0;
-        loop {
-            let mut query = DocumentsQuery::new(&self.policies);
-            query.with_limit(PAGE).with_offset(offset);
-            let page = self
-                .run(
-                    self.policies
-                        .get_documents_with::<serde_json::Value>(&query),
-                )
-                .await?;
-            let done = page.results.len() < PAGE;
-            for doc in usable_docs::<policy::Document>("policies", page.results) {
-                policies.push(SeedPolicy {
-                    rid: doc.rid,
-                    policy: doc.policy,
-                });
-            }
-            if done {
-                break;
-            }
-            offset += PAGE;
-        }
-        Ok(policies)
-    }
-
-    pub async fn get_inventory(&self, nid: &NodeId) -> Result<Option<Vec<RepoId>>, SearchError> {
-        let doc: Option<inventory::Document> =
-            self.get_document(&self.inventory, &nid.to_string()).await?;
-        doc.map(|d| ensure_v(d.v).map(|()| d.repos)).transpose()
-    }
-
-    /// A page of the repos `did` is a delegate of, in [`RepoId`] order.
-    pub async fn repos_by_delegate(
-        &self,
-        did: &Did,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<RepoId>, SearchError> {
-        let filter = eq_filter("delegates", did);
-        let sort = format!("{}:asc", repo::FIELD_RID_HEX);
-        let docs = self
-            .page(&self.repos, Some(&filter), &sort, &["rid"], offset, limit)
-            .await?;
-        Ok(rids(docs))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::str::FromStr;
-
-    #[test]
-    fn in_filter_quotes_each_value() {
-        let values = [
-            "rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp",
-            "rad:z4GypKmh1gkEfmkXtarcYnkvtFUfE",
-        ];
-        assert_eq!(
-            in_filter("rid", &values),
-            "rid IN [\"rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp\", \"rad:z4GypKmh1gkEfmkXtarcYnkvtFUfE\"]"
-        );
-    }
-
-    #[test]
-    fn in_filter_single_value() {
-        assert_eq!(in_filter("nid", &["z6Mk"]), "nid IN [\"z6Mk\"]");
-    }
 
     #[test]
     fn index_uid_joins_prefix_and_base() {
@@ -685,16 +461,6 @@ mod tests {
     fn cob_kind_maps_to_base_names() {
         assert_eq!(CobKind::Issues.base(), "issues");
         assert_eq!(CobKind::Patches.base(), "patches");
-    }
-
-    #[test]
-    fn ensure_v_accepts_current_and_rejects_others() {
-        assert!(ensure_v(crate::index::SCHEMA_VERSION).is_ok());
-        assert!(matches!(ensure_v(0), Err(SearchError::SchemaMismatch)));
-        assert!(matches!(
-            ensure_v(crate::index::SCHEMA_VERSION + 1),
-            Err(SearchError::SchemaMismatch)
-        ));
     }
 
     #[test]
@@ -713,16 +479,22 @@ mod tests {
 
     #[test]
     fn usable_docs_leaves_out_other_versions_and_shapes() {
-        let doc = |v: u32, id: &str, repos: serde_json::Value| serde_json::json!({ "v": v, "id": id, "repos": repos });
+        #[derive(serde::Deserialize)]
+        struct Doc {
+            id: String,
+            #[allow(dead_code)]
+            labels: Vec<String>,
+        }
+        let doc = |v: u32, id: &str, labels: serde_json::Value| serde_json::json!({ "v": v, "id": id, "labels": labels });
         let current = crate::index::SCHEMA_VERSION;
 
-        let docs: Vec<inventory::Document> = usable_docs(
-            "inventory",
+        let docs: Vec<Doc> = usable_docs(
+            "issues",
             [
                 doc(current, "usable", serde_json::json!([])),
                 doc(current + 1, "other-version", serde_json::json!([])),
                 doc(current, "other-shape", serde_json::json!(7)),
-                serde_json::json!({ "id": "no-version", "repos": [] }),
+                serde_json::json!({ "id": "no-version", "labels": [] }),
             ],
         );
 

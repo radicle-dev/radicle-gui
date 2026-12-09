@@ -118,7 +118,6 @@ pub(crate) mod fake {
                     docs.sort_by_key(|d| std::cmp::Reverse(d.activity.head_committer_time))
                 }
                 SortField::SeedingCount => docs.sort_by_key(|d| std::cmp::Reverse(d.seeding_count)),
-                SortField::Rid => docs.sort_by_key(|d| d.rid),
             }
             docs.into_iter()
                 .skip(offset)
@@ -355,7 +354,6 @@ pub(crate) mod fake {
                 dids: vec![],
                 creator_is_delegate,
                 redacted,
-                cob: "{}".to_string(),
             }
         }
 
@@ -471,7 +469,6 @@ pub(crate) mod fake {
                 author_did: author,
                 assignee_dids: assignees,
                 labels: labels.into_iter().map(str::to_string).collect(),
-                cob: "{}".to_string(),
             }
         }
 

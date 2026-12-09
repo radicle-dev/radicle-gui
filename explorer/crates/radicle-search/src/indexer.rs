@@ -2,7 +2,7 @@ mod bootstrap;
 pub(crate) mod build;
 mod event;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use radicle::Profile;
 use radicle::identity::RepoId;
-use radicle::node::{Alias, Event, Features, Handle as _, NodeId};
+use radicle::node::{Event, Handle as _};
 use radicle::storage::{ReadRepository, ReadStorage};
 use tokio::sync::{RwLock, mpsc, watch};
 
@@ -28,9 +28,6 @@ struct BootstrapPayload {
     issue_docs: Vec<cob::Document>,
     patch_docs: Vec<cob::Document>,
     release_docs: Vec<release::Document>,
-    node_docs: Vec<crate::index::node::Document>,
-    policy_docs: Vec<crate::index::policy::Document>,
-    inventory_docs: Vec<crate::index::inventory::Document>,
 }
 
 pub struct Indexer {
@@ -109,12 +106,7 @@ impl Indexer {
             issue_docs,
             patch_docs,
             release_docs,
-            node_docs,
-            policy_docs,
-            inventory_docs,
         } = tokio::task::spawn_blocking(move || -> Result<BootstrapPayload> {
-            use radicle::node::routing::Store as _;
-
             let policies = profile.policies()?;
             let db = profile.database()?;
             let repos = profile.storage.repositories()?;
@@ -147,7 +139,6 @@ impl Indexer {
             let mut issue_docs: Vec<cob::Document> = Vec::new();
             let mut patch_docs: Vec<cob::Document> = Vec::new();
             let mut release_docs: Vec<release::Document> = Vec::new();
-            let mut remote_nids: BTreeSet<NodeId> = BTreeSet::new();
             for info in repos
                 .iter()
                 .filter(|info| plan.to_index.contains(&info.rid))
@@ -169,7 +160,7 @@ impl Indexer {
                     build::document(&profile, &db, info.rid, &info.doc)
                 };
                 match built {
-                    Ok(Some(mut doc)) => {
+                    Ok(Some(doc)) => {
                         let repo = match profile.storage.repository(info.rid) {
                             Ok(r) => r,
                             Err(e) => {
@@ -177,28 +168,7 @@ impl Indexer {
                                 continue;
                             }
                         };
-                        match repo.remotes() {
-                            Ok(remotes) => {
-                                remote_nids.extend(
-                                    remotes
-                                        .filter_map(|r| {
-                                            r.inspect_err(|e| {
-                                                tracing::warn!(
-                                                    "{}: skipping unreadable remote: {e:#}",
-                                                    info.rid
-                                                )
-                                            })
-                                            .ok()
-                                        })
-                                        .map(|(id, _)| id),
-                                );
-                            }
-                            Err(e) => {
-                                tracing::warn!("{}: reading remotes failed: {e:#}", info.rid);
-                            }
-                        }
                         let cob_docs = build_cob_docs(&profile, &repo, info.rid);
-                        doc.release_counts = Some(release::counts(&cob_docs.releases));
                         issue_docs.extend(cob_docs.issues);
                         patch_docs.extend(cob_docs.patches);
                         release_docs.extend(cob_docs.releases);
@@ -216,10 +186,6 @@ impl Indexer {
                 }
             }
 
-            let node_docs = build::node_documents(&profile, &db, remote_nids)?;
-            let policy_docs = build::policy_documents(&profile)?;
-            let inventory_docs = build::inventory_documents(db.entries()?);
-
             Ok(BootstrapPayload {
                 repo_docs: docs,
                 kept_activity_docs,
@@ -227,9 +193,6 @@ impl Indexer {
                 issue_docs,
                 patch_docs,
                 release_docs,
-                node_docs,
-                policy_docs,
-                inventory_docs,
             })
         })
         .await
@@ -241,9 +204,6 @@ impl Indexer {
         let issue_ids: HashSet<String> = issue_docs.iter().map(|d| d.id.clone()).collect();
         let patch_ids: HashSet<String> = patch_docs.iter().map(|d| d.id.clone()).collect();
         let release_ids: HashSet<String> = release_docs.iter().map(|d| d.id.clone()).collect();
-        let node_ids: HashSet<String> = node_docs.iter().map(|d| d.id.clone()).collect();
-        let policy_ids: HashSet<String> = policy_docs.iter().map(|d| d.id.to_string()).collect();
-        let inventory_ids: HashSet<String> = inventory_docs.iter().map(|d| d.id.clone()).collect();
 
         upsert_all(
             "issues",
@@ -287,28 +247,6 @@ impl Indexer {
                 );
             }
         }
-        upsert_all(
-            "nodes",
-            &self.indexes.nodes,
-            &node_docs,
-            crate::index::node::Document::PRIMARY_KEY,
-        )
-        .await;
-        upsert_all(
-            "policies",
-            &self.indexes.policies,
-            &policy_docs,
-            crate::index::policy::Document::PRIMARY_KEY,
-        )
-        .await;
-        upsert_all(
-            "inventory docs",
-            &self.indexes.inventory,
-            &inventory_docs,
-            crate::index::inventory::Document::PRIMARY_KEY,
-        )
-        .await;
-
         self.seeded.replace(seeded.clone()).await;
 
         let removed = match self.indexes.repos.list_doc_ids().await {
@@ -357,9 +295,6 @@ impl Indexer {
             ("issues", &self.indexes.issues, issue_ids),
             ("patches", &self.indexes.patches, patch_ids),
             ("releases", &self.indexes.releases, release_ids),
-            ("nodes", &self.indexes.nodes, node_ids),
-            ("policies", &self.indexes.policies, policy_ids),
-            ("inventory", &self.indexes.inventory, inventory_ids),
         ] {
             match index.list_doc_ids().await {
                 Ok(ids) => {
@@ -400,10 +335,9 @@ impl Indexer {
                 repo.identity_doc()?
             };
             match build::document(&profile, &db, rid, &doc)? {
-                Some(mut repo_doc) => {
+                Some(repo_doc) => {
                     let repo = profile.storage.repository(rid)?;
                     let cob_docs = build_cob_docs(&profile, &repo, rid);
-                    repo_doc.release_counts = Some(release::counts(&cob_docs.releases));
                     Ok(ReindexAction::Upsert {
                         repo_doc: Box::new(repo_doc),
                         cob_docs,
@@ -470,14 +404,6 @@ impl Indexer {
             event::EventClass::Repo(rid, category) => {
                 self.handle_repo_event(rid, category, event, pending).await
             }
-            event::EventClass::Node {
-                nid,
-                alias,
-                features,
-            } => self.handle_node_event(nid, alias, features).await,
-            event::EventClass::Inventory { nid, inventory } => {
-                self.handle_inventory_event(nid, inventory).await
-            }
         }
     }
 
@@ -502,55 +428,6 @@ impl Indexer {
                 "queued reindex of {rid} (event: {})",
                 event::event_kind(event)
             );
-        }
-        Ok(())
-    }
-
-    async fn handle_node_event(&self, nid: NodeId, alias: Alias, features: Features) -> Result<()> {
-        let profile = self.profile.clone();
-        let doc = tokio::task::spawn_blocking(move || {
-            let db = profile.database()?;
-            build::node_document_from_announcement(&profile, &db, nid, alias, features)
-        })
-        .await
-        .context("node doc task panicked")?;
-        let doc = match doc {
-            Ok(Some(doc)) => doc,
-            Ok(None) => {
-                tracing::debug!("ignoring announcement from non-seed node {nid}");
-                return Ok(());
-            }
-            Err(e) => {
-                tracing::warn!("node doc for {nid} failed: {e:#}");
-                return Ok(());
-            }
-        };
-        if let Err(e) = self
-            .indexes
-            .nodes
-            .upsert(
-                std::slice::from_ref(&doc),
-                crate::index::node::Document::PRIMARY_KEY,
-            )
-            .await
-        {
-            tracing::warn!("node doc upsert for {nid} failed: {e:#}");
-        }
-        Ok(())
-    }
-
-    async fn handle_inventory_event(&self, nid: NodeId, inventory: Vec<RepoId>) -> Result<()> {
-        let doc = crate::index::inventory::Document::new(nid, inventory);
-        if let Err(e) = self
-            .indexes
-            .inventory
-            .upsert(
-                std::slice::from_ref(&doc),
-                crate::index::inventory::Document::PRIMARY_KEY,
-            )
-            .await
-        {
-            tracing::warn!("inventory doc upsert for {nid} failed: {e:#}");
         }
         Ok(())
     }
@@ -748,11 +625,7 @@ fn build_cob_docs(
                     r.inspect_err(|e| tracing::warn!("{rid}: skipping unreadable cob row: {e:#}"))
                         .ok()
                 })
-                .filter_map(|(id, issue)| {
-                    build::issue_document(rid, &id, &issue)
-                        .inspect_err(|e| tracing::warn!("{rid}: skipping issue {id}: {e:#}"))
-                        .ok()
-                })
+                .map(|(id, issue)| build::issue_document(rid, &id, &issue))
                 .collect(),
             Err(e) => {
                 tracing::warn!("{rid}: listing issues failed: {e:#}");
@@ -771,11 +644,7 @@ fn build_cob_docs(
                     r.inspect_err(|e| tracing::warn!("{rid}: skipping unreadable cob row: {e:#}"))
                         .ok()
                 })
-                .filter_map(|(id, patch)| {
-                    build::patch_document(rid, &id, &patch)
-                        .inspect_err(|e| tracing::warn!("{rid}: skipping patch {id}: {e:#}"))
-                        .ok()
-                })
+                .map(|(id, patch)| build::patch_document(rid, &id, &patch))
                 .collect(),
             Err(e) => {
                 tracing::warn!("{rid}: listing patches failed: {e:#}");

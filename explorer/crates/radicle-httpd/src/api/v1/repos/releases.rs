@@ -429,7 +429,6 @@ mod routes {
             release::text(&repo, release),
             doc_at.delegates(),
         )
-        .unwrap()
     }
 
     fn seed_search_releases(dir: &std::path::Path, seeds: &[[u8; 32]]) -> (Context, Vec<String>) {

@@ -1,8 +1,5 @@
 pub mod client;
 pub mod cob;
-pub mod inventory;
-pub mod node;
-pub mod policy;
 pub mod release;
 pub mod repo;
 
@@ -26,15 +23,12 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// through the documents route, which has no cap.
 pub const MAX_TOTAL_HITS: usize = 10_000;
 
-/// Handles to the seven Meilisearch indexes owned by radicle-search.
+/// Handles to the four Meilisearch indexes owned by radicle-search.
 pub struct Indexes {
     pub repos: client::Index,
     pub issues: client::Index,
     pub patches: client::Index,
     pub releases: client::Index,
-    pub nodes: client::Index,
-    pub policies: client::Index,
-    pub inventory: client::Index,
 }
 
 impl Indexes {
@@ -50,9 +44,6 @@ impl Indexes {
             issues: client::Index::new(&client, &config.index_name("issues"), wait),
             patches: client::Index::new(&client, &config.index_name("patches"), wait),
             releases: client::Index::new(&client, &config.index_name("releases"), wait),
-            nodes: client::Index::new(&client, &config.index_name("nodes"), wait),
-            policies: client::Index::new(&client, &config.index_name("policies"), wait),
-            inventory: client::Index::new(&client, &config.index_name("inventory"), wait),
         })
     }
 
@@ -62,13 +53,6 @@ impl Indexes {
         self.patches.configure_with_retry(&cob::settings()).await?;
         self.releases
             .configure_with_retry(&release::settings())
-            .await?;
-        self.nodes.configure_with_retry(&node::settings()).await?;
-        self.policies
-            .configure_with_retry(&policy::settings())
-            .await?;
-        self.inventory
-            .configure_with_retry(&inventory::settings())
             .await?;
         Ok(())
     }

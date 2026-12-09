@@ -51,42 +51,12 @@ impl<'de> Deserialize<'de> for DocumentKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IssueCounts {
-    pub open: usize,
-    pub closed: usize,
-}
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PatchCounts {
-    pub open: usize,
-    pub draft: usize,
-    pub archived: usize,
-    pub merged: usize,
-}
-
-/// Releases bucketed the way radicle-artifact's `Releases::counts` does: by
-/// whether a delegate created them and whether a trusted party redacted
-/// every artifact.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReleaseCounts {
-    pub delegate: usize,
-    pub delegate_redacted: usize,
-    pub other: usize,
-    pub other_redacted: usize,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
     pub v: u32,
     pub id: DocumentKey,
     pub rid: RepoId,
-    #[serde(default)]
-    pub rid_hex: String,
     /// `None` for a repo without a `xyz.radicle.project` payload, like the
     /// description and default branch below.
     pub name: Option<String>,
@@ -94,24 +64,12 @@ pub struct Document {
     pub default_branch: Option<git::fmt::RefString>,
     pub delegates: doc::Delegates,
     pub seeding_count: u64,
-    pub issue_counts: IssueCounts,
-    pub patch_counts: PatchCounts,
-    /// `None` in a document written before the counts were indexed, which
-    /// readers report as counts they cannot determine.
-    #[serde(default)]
-    pub release_counts: Option<ReleaseCounts>,
     #[serde(flatten)]
     pub activity: Activity,
 }
 
 impl Document {
     pub const PRIMARY_KEY: &str = "id";
-}
-
-/// Fixed-width hex of the underlying object id: sorts in the same order as
-/// [`RepoId`] itself, which the variable-length base58 `id` does not.
-pub fn rid_hex(rid: RepoId) -> String {
-    (*rid).to_string()
 }
 
 #[cfg(test)]
@@ -142,20 +100,12 @@ impl Activity {
 
 impl Document {
     /// Construct a new [`Document`] for the given [`RepoId`], [`Doc`],
-    /// [`Activity`], seeding count, and issue and patch counts.
+    /// [`Activity`] and seeding count.
     ///
     /// If the [`Doc::visibility`] is not public, then `None` is returned. A
     /// repo without a project payload is indexed without its name,
     /// description and default branch.
-    pub fn new(
-        rid: RepoId,
-        doc: &Doc,
-        activity: Activity,
-        seeding_count: u64,
-        issue_counts: IssueCounts,
-        patch_counts: PatchCounts,
-        release_counts: ReleaseCounts,
-    ) -> Option<Self> {
+    pub fn new(rid: RepoId, doc: &Doc, activity: Activity, seeding_count: u64) -> Option<Self> {
         if !doc.visibility().is_public() {
             return None;
         }
@@ -169,15 +119,11 @@ impl Document {
             v: crate::index::SCHEMA_VERSION,
             id: DocumentKey::new(rid),
             rid,
-            rid_hex: rid_hex(rid),
             name: project.as_ref().map(|p| p.name().to_string()),
             description: project.as_ref().map(|p| p.description().to_string()),
             default_branch: project.as_ref().map(|p| p.default_branch().clone()),
             delegates: doc.delegates().clone(),
             seeding_count,
-            issue_counts,
-            patch_counts,
-            release_counts: Some(release_counts),
             activity,
         })
     }

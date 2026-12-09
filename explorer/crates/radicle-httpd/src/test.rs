@@ -140,14 +140,6 @@ pub fn seed_search_with(
             activity_timestamps: vec![],
         },
         1,
-        radicle_search::index::repo::IssueCounts { open: 1, closed: 0 },
-        radicle_search::index::repo::PatchCounts {
-            open: 1,
-            draft: 0,
-            archived: 0,
-            merged: 0,
-        },
-        Default::default(),
     )
     .unwrap();
 
@@ -165,7 +157,6 @@ pub fn seed_search_with(
         author_did: radicle::identity::Did::from(nid),
         assignee_dids: vec![],
         labels: vec![],
-        cob: serde_json::to_string(&issue).unwrap(),
     };
     let patch_doc = radicle_search::index::cob::Document {
         v: radicle_search::index::SCHEMA_VERSION,
@@ -181,7 +172,6 @@ pub fn seed_search_with(
         author_did: radicle::identity::Did::from(nid),
         assignee_dids: vec![],
         labels: vec![],
-        cob: serde_json::to_string(&patch).unwrap(),
     };
     let mut fake = Fake {
         repos: vec![repo_doc],

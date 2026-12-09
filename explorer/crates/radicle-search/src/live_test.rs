@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::process::{Child, Command};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -145,14 +144,14 @@ fn cob_docs(
         .list()
         .expect("list issues")
         .filter_map(|r| r.ok())
-        .map(|(id, issue)| build::issue_document(rid, &id, &issue).expect("build issue document"))
+        .map(|(id, issue)| build::issue_document(rid, &id, &issue))
         .collect();
     let patches = profile.patches(repo).expect("open patch cache");
     let patch_docs: Vec<cob::Document> = patches
         .list()
         .expect("list patches")
         .filter_map(|r| r.ok())
-        .map(|(id, patch)| build::patch_document(rid, &id, &patch).expect("build patch document"))
+        .map(|(id, patch)| build::patch_document(rid, &id, &patch))
         .collect();
     let doc_at = repo.identity_doc().expect("read identity doc");
     let release_docs = build::release_documents(rid, repo, doc_at.delegates());
@@ -201,13 +200,6 @@ async fn seeded_client(
         .expect("build repo document")
         .expect("fixture repo document is public");
     let (issue_docs, patch_docs, release_docs) = cob_docs(&profile, &repo, rid);
-    let node_docs =
-        build::node_documents(&profile, &db, std::iter::empty()).expect("build node documents");
-    let policy_docs = build::policy_documents(&profile).expect("build policy documents");
-    let inventory_docs = {
-        use radicle::node::routing::Store as _;
-        build::inventory_documents(db.entries().expect("routing entries"))
-    };
 
     indexes
         .repos
@@ -229,51 +221,35 @@ async fn seeded_client(
         .upsert(&release_docs, release::Document::PRIMARY_KEY)
         .await
         .expect("upsert release docs");
-    indexes
-        .nodes
-        .upsert(&node_docs, crate::index::node::Document::PRIMARY_KEY)
-        .await
-        .expect("upsert node docs");
-    indexes
-        .policies
-        .upsert(&policy_docs, crate::index::policy::Document::PRIMARY_KEY)
-        .await
-        .expect("upsert policy docs");
-    indexes
-        .inventory
-        .upsert(
-            &inventory_docs,
-            crate::index::inventory::Document::PRIMARY_KEY,
-        )
-        .await
-        .expect("upsert inventory docs");
 
     let client = SearchClient::new(&meili.url, None, "", Duration::from_secs(5))
         .expect("construct search client");
     let ready = poll_until(Duration::from_secs(10), || {
         let client = client.clone();
         async move {
-            let repo_ready = matches!(client.get_repo_doc(rid).await, Ok(Some(_)));
+            let repo_ready = matches!(
+                client.sorted_rids(SortField::SeedingCount, 0, 10).await,
+                Ok(rids) if rids == vec![rid]
+            );
             let issue_ready = matches!(
-                client.list_cobs(CobKind::Issues, rid, None, 0, 10).await,
-                Ok(docs) if docs.len() == 1
+                client.search_cobs(CobKind::Issues, rid, "", CobFilter::default(), 0, 10).await,
+                Ok(hits) if hits.len() == 1
             );
             let patch_ready = matches!(
-                client.list_cobs(CobKind::Patches, rid, None, 0, 10).await,
-                Ok(docs) if docs.len() == 1
+                client.search_cobs(CobKind::Patches, rid, "", CobFilter::default(), 0, 10).await,
+                Ok(hits) if hits.len() == 1
             );
-            let node_ready = matches!(client.get_node(&profile.public_key).await, Ok(Some(_)));
             let release_ready = matches!(
-                client.list_releases(rid, ReleaseView::default(), 0, 10).await,
-                Ok(docs) if docs.len() == 1
+                client.search_releases(rid, "", ReleaseView::default(), 0, 10).await,
+                Ok(hits) if hits.len() == 1
             );
-            repo_ready && issue_ready && patch_ready && node_ready && release_ready
+            repo_ready && issue_ready && patch_ready && release_ready
         }
     })
     .await;
     assert!(
         ready,
-        "fixture repo/issue/patch/node/release docs did not appear in the index within 10s"
+        "fixture repo/issue/patch/release docs did not appear in the index within 10s"
     );
 
     (tmp, profile, rid, client)
@@ -285,24 +261,21 @@ async fn live_filters_and_reads() {
     let meili = LiveMeili::spawn();
     let (_tmp, profile, rid, client) = seeded_client(&meili).await;
 
-    let docs = client.get_repo_docs(&[rid]).await.unwrap();
-    assert_eq!(docs.len(), 1);
-    assert_eq!(docs[0].name.as_deref(), Some("hello-world"));
-
     let did = Did::from(profile.public_key);
-    let delegate_rids = client.repos_by_delegate(&did, 0, 10).await.unwrap();
-    assert_eq!(delegate_rids, vec![rid]);
+    let in_state = |state: &'static str| CobFilter {
+        state: Some(state),
+        ..Default::default()
+    };
 
     let open = client
-        .list_cobs(CobKind::Issues, rid, Some("open"), 0, 10)
+        .search_cobs(CobKind::Issues, rid, "", in_state("open"), 0, 10)
         .await
         .unwrap();
     assert_eq!(open.len(), 1);
-    let issue: radicle::issue::Issue = serde_json::from_str(&open[0].cob).unwrap();
-    assert_eq!(issue.title(), "Issue #1");
+    assert_eq!(open[0].doc.title, "Issue #1");
 
     let closed = client
-        .list_cobs(CobKind::Issues, rid, Some("closed"), 0, 10)
+        .search_cobs(CobKind::Issues, rid, "", in_state("closed"), 0, 10)
         .await
         .unwrap();
     assert_eq!(closed.len(), 0);
@@ -354,22 +327,6 @@ async fn live_filters_and_reads() {
         .await
         .unwrap();
     assert!(misses.is_empty());
-
-    let listed = client
-        .search_cobs(
-            CobKind::Issues,
-            rid,
-            "",
-            CobFilter {
-                state: Some("open"),
-                ..Default::default()
-            },
-            0,
-            10,
-        )
-        .await
-        .unwrap();
-    assert_eq!(listed.len(), open.len());
 
     let other = Did::from_str("did:key:z6MkkfM3tPXNPrPevKr3uSiQtHPuwnNhu2yUVjgd2jXVsVz5").unwrap();
     let by_author = |author: Did| CobFilter {
@@ -429,12 +386,6 @@ async fn live_filters_and_reads() {
         .unwrap();
     assert!(hits.is_empty());
 
-    let aliases = client.get_aliases(&[profile.public_key]).await.unwrap();
-    assert_eq!(
-        aliases.get(&profile.public_key).map(|a| a.to_string()),
-        Some("seed".to_string())
-    );
-
     // "hallo-worlx" is a real 1-character-typo of "hello-world" on both
     // words -- unlike the brief's "helo-wrld", it stays at/above
     // Meilisearch's default minWordSizeForTypos (5 chars), so it actually
@@ -484,7 +435,6 @@ async fn live_formatted_arrays_and_crop() {
         author_did: did,
         assignee_dids: vec![],
         labels: vec![],
-        cob: "{}".to_string(),
     };
     indexes
         .issues
@@ -558,22 +508,16 @@ async fn live_release_reads() {
     let did = Did::from(profile.public_key);
 
     let listed = client
-        .list_releases(rid, ReleaseView::default(), 0, 10)
+        .search_releases(rid, "", ReleaseView::default(), 0, 10)
         .await
         .unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].title.as_deref(), Some("Second commit"));
-    assert_eq!(listed[0].artifact_names, vec!["linux-amd64".to_string()]);
-    assert!(listed[0].creator_is_delegate);
-
-    let fetched = client
-        .get_release(rid, &listed[0].cob_id)
-        .await
-        .unwrap()
-        .expect("release document by id");
-    assert_eq!(fetched.id, listed[0].id);
-    let release: radicle_artifact::Release = serde_json::from_str(&fetched.cob).unwrap();
-    assert_eq!(release.creator(), &did);
+    assert!(listed[0].formatted.is_none());
+    let listed = &listed[0].doc;
+    assert_eq!(listed.title.as_deref(), Some("Second commit"));
+    assert_eq!(listed.artifact_names, vec!["linux-amd64".to_string()]);
+    assert_eq!(listed.dids, vec![did]);
+    assert!(listed.creator_is_delegate);
 
     for q in ["amd64", "second commit", &did.to_string()] {
         let hits = client
@@ -587,18 +531,11 @@ async fn live_release_reads() {
         .await
         .unwrap();
     assert!(miss.is_empty());
-
-    let empty_q = client
-        .search_releases(rid, "", ReleaseView::default(), 0, 10)
-        .await
-        .unwrap();
-    assert_eq!(empty_q.len(), 1);
-    assert_eq!(empty_q[0].doc.cob_id, listed[0].cob_id);
 }
 
 #[tokio::test]
 #[ignore]
-async fn live_listings_page_past_the_search_cap() {
+async fn live_sorts_page_past_the_search_cap() {
     const EXTRA: u64 = crate::index::MAX_TOTAL_HITS as u64 + 500;
     const DEEP: usize = crate::index::MAX_TOTAL_HITS + 400;
 
@@ -607,13 +544,15 @@ async fn live_listings_page_past_the_search_cap() {
     let config = config_with(&meili.url);
     let indexes = Indexes::connect(&config).expect("connect to meilisearch");
 
-    let template = client
-        .get_repo_docs(&[rid])
-        .await
-        .unwrap()
-        .into_iter()
-        .next()
-        .expect("fixture repo doc present");
+    let db = profile.database().expect("open node database");
+    let doc_at = profile
+        .storage
+        .repository(rid)
+        .and_then(|repo| repo.identity_doc())
+        .expect("read identity doc");
+    let template = build::document(&profile, &db, rid, &doc_at.doc)
+        .expect("build repo document")
+        .expect("fixture repo document is public");
 
     let synthetic: Vec<repo::Document> = (0..EXTRA)
         .map(|i| {
@@ -621,7 +560,7 @@ async fn live_listings_page_past_the_search_cap() {
             let mut doc = template.clone();
             doc.id = DocumentKey::new(synthetic_rid);
             doc.rid = synthetic_rid;
-            doc.rid_hex = repo::rid_hex(synthetic_rid);
+            doc.seeding_count = i;
             doc
         })
         .collect();
@@ -631,17 +570,17 @@ async fn live_listings_page_past_the_search_cap() {
         .await
         .expect("upsert synthetic repo docs");
 
-    let by_id = |offset, limit| {
+    let by_seeding = |offset, limit| {
         let client = client.clone();
         async move {
             client
-                .sorted_rids(SortField::Rid, offset, limit)
+                .sorted_rids(SortField::SeedingCount, offset, limit)
                 .await
                 .unwrap()
         }
     };
     let ready = poll_until(Duration::from_secs(60), || {
-        let deep = by_id(DEEP, 50);
+        let deep = by_seeding(DEEP, 50);
         async move { deep.await.len() == 50 }
     })
     .await;
@@ -650,24 +589,13 @@ async fn live_listings_page_past_the_search_cap() {
         "synthetic repo docs did not finish indexing within 60s"
     );
 
-    let first_page = by_id(DEEP, 50).await;
-    let second_page = by_id(DEEP + 50, 50).await;
+    let first_page = by_seeding(DEEP, 50).await;
+    let second_page = by_seeding(DEEP + 50, 50).await;
     assert_eq!(first_page.len(), 50);
     assert_eq!(second_page.len(), 50);
     assert!(first_page.iter().all(|rid| !second_page.contains(rid)));
     let both_pages: Vec<RepoId> = first_page.into_iter().chain(second_page).collect();
-    assert_eq!(by_id(DEEP, 100).await, both_pages);
-    assert!(both_pages.windows(2).all(|pair| pair[0] < pair[1]));
-
-    let did = Did::from(profile.public_key);
-    let delegated = client.repos_by_delegate(&did, DEEP, 100).await.unwrap();
-    assert_eq!(delegated, both_pages);
-
-    let by_seeding = client
-        .sorted_rids(SortField::SeedingCount, DEEP, 50)
-        .await
-        .unwrap();
-    assert_eq!(by_seeding.len(), 50);
+    assert_eq!(by_seeding(DEEP, 100).await, both_pages);
 
     let shallow = client.search_by_query("", 0, 10).await.unwrap();
     assert_eq!(shallow.len(), 10);
@@ -677,52 +605,67 @@ async fn live_listings_page_past_the_search_cap() {
 
 #[tokio::test]
 #[ignore]
-async fn live_schema_mismatch_and_not_found() {
+async fn live_search_leaves_out_other_schema_versions() {
     let meili = LiveMeili::spawn();
-    let (_tmp, profile, _rid, client) = seeded_client(&meili).await;
+    let (_tmp, profile, rid, client) = seeded_client(&meili).await;
     let config = config_with(&meili.url);
     let indexes = Indexes::connect(&config).expect("connect to meilisearch");
 
     let did = Did::from(profile.public_key);
-    let mismatched_rid = synthetic_rid(90_001);
-    let unindexed_rid = synthetic_rid(90_002);
-
-    let mismatched = serde_json::json!({
-        "v": 99,
-        "id": mismatched_rid.canonical(),
-        "rid": mismatched_rid.to_string(),
-        "name": "schema-mismatch",
-        "description": "raw document bypassing the schema version",
-        "defaultBranch": "master",
-        "delegates": [did.to_string()],
-        "seedingCount": 0,
-        "issueCounts": {"open": 0, "closed": 0},
-        "patchCounts": {"open": 0, "draft": 0, "archived": 0, "merged": 0},
-        "head": null,
-        "headCommitterTime": null,
-        "activityTimestamps": [],
-    });
+    let doc = |v: u32, cob_id: &str| {
+        serde_json::json!({
+            "v": v,
+            "id": cob::doc_id(rid, cob_id),
+            "rid": rid.to_string(),
+            "cobId": cob_id,
+            "state": "open",
+            "timestamp": 1,
+            "title": "wombat",
+            "description": "",
+            "comments": [],
+            "dids": [did.to_string()],
+            "authorDid": did.to_string(),
+            "assigneeDids": [],
+            "labels": [],
+        })
+    };
     indexes
-        .repos
+        .issues
         .upsert(
-            std::slice::from_ref(&mismatched),
-            repo::Document::PRIMARY_KEY,
+            &[
+                doc(crate::index::SCHEMA_VERSION, "current"),
+                doc(99, "other"),
+            ],
+            cob::Document::PRIMARY_KEY,
         )
         .await
-        .expect("upsert raw document");
+        .expect("upsert raw documents");
 
     let ready = poll_until(Duration::from_secs(10), || {
         let client = client.clone();
-        async move { client.get_repo_doc(mismatched_rid).await.is_err() }
+        async move {
+            matches!(
+                client
+                    .search_cobs(CobKind::Issues, rid, "wombat", CobFilter::default(), 0, 10)
+                    .await,
+                Ok(hits) if !hits.is_empty()
+            )
+        }
     })
     .await;
-    assert!(ready, "schema-mismatch document did not appear within 10s");
+    assert!(ready, "raw documents did not appear within 10s");
 
-    let err = client.get_repo_doc(mismatched_rid).await.unwrap_err();
-    assert!(matches!(err, SearchError::SchemaMismatch), "{err:?}");
-
-    let missing = client.get_repo_doc(unindexed_rid).await.unwrap();
-    assert!(missing.is_none());
+    for q in ["wombat", ""] {
+        let hits = client
+            .search_cobs(CobKind::Issues, rid, q, CobFilter::default(), 0, 10)
+            .await
+            .unwrap();
+        assert!(
+            hits.iter().all(|hit| hit.doc.cob_id != "other"),
+            "query {q:?} returned a document of another schema version"
+        );
+        assert!(hits.iter().any(|hit| hit.doc.cob_id == "current"), "{q:?}");
+    }
 }
 
 #[tokio::test]
@@ -746,10 +689,13 @@ async fn live_unseed_purges() {
     let seeded = poll_until(Duration::from_secs(10), || {
         let client = client.clone();
         async move {
-            let repo_present = matches!(client.get_repo_doc(rid).await, Ok(Some(_)));
+            let repo_present = matches!(
+                client.sorted_rids(SortField::SeedingCount, 0, 10).await,
+                Ok(rids) if rids.contains(&rid)
+            );
             let issue_present = matches!(
-                client.list_cobs(CobKind::Issues, rid, None, 0, 10).await,
-                Ok(docs) if docs.len() == 1
+                client.search_cobs(CobKind::Issues, rid, "", CobFilter::default(), 0, 10).await,
+                Ok(hits) if hits.len() == 1
             );
             repo_present && issue_present
         }
@@ -771,133 +717,19 @@ async fn live_unseed_purges() {
     let purged = poll_until(Duration::from_secs(10), || {
         let client = client.clone();
         async move {
-            let repo_gone = matches!(client.get_repo_doc(rid).await, Ok(None));
+            let repo_gone = matches!(
+                client.sorted_rids(SortField::SeedingCount, 0, 10).await,
+                Ok(rids) if !rids.contains(&rid)
+            );
             let issues_gone = matches!(
-                client.list_cobs(CobKind::Issues, rid, None, 0, 10).await,
-                Ok(docs) if docs.is_empty()
+                client.search_cobs(CobKind::Issues, rid, "", CobFilter::default(), 0, 10).await,
+                Ok(hits) if hits.is_empty()
             );
             repo_gone && issues_gone
         }
     })
     .await;
     assert!(purged, "unseed did not purge repo/issue docs within 10s");
-}
-
-#[tokio::test]
-#[ignore]
-async fn live_node_announced_keeps_follow_alias_and_skips_non_seeds() {
-    use radicle::crypto::{Seed, Signer, SigningKey};
-    use radicle::node::{Alias, Event, Features, Timestamp, UserAgent};
-
-    let meili = LiveMeili::spawn();
-    let (_tmp, profile, _rid) = crate::test::fixture();
-    let config = config_with(&meili.url);
-    let indexes = Arc::new(Indexes::connect(&config).expect("connect"));
-    indexes
-        .configure_all_with_retry()
-        .await
-        .expect("configure indexes");
-
-    let followed = *SigningKey::from_seed(Seed::new([0x11; 32])).public_key();
-    let laptop = *SigningKey::from_seed(Seed::new([0x22; 32])).public_key();
-    profile
-        .policies_mut()
-        .expect("open policy store")
-        .follow(&followed, Some(&Alias::new("local-name")))
-        .expect("follow");
-    profile
-        .database_mut()
-        .expect("open node db")
-        .init(
-            &followed,
-            Features::SEED,
-            &Alias::new("announced"),
-            &UserAgent::default(),
-            Timestamp::try_from(crate::test::TIMESTAMP + 1).unwrap(),
-            [],
-        )
-        .expect("init address book");
-
-    let db = profile.database().expect("open node db");
-    let primed = build::node_documents(&profile, &db, std::iter::empty()).expect("node docs");
-    indexes
-        .nodes
-        .upsert(&primed, crate::index::node::Document::PRIMARY_KEY)
-        .await
-        .expect("prime nodes index");
-
-    let profile = Arc::new(profile);
-    let indexer = Indexer::new(profile.clone(), indexes.clone(), config);
-    let client = SearchClient::new(&meili.url, None, "", Duration::from_secs(5))
-        .expect("construct search client");
-    let ready = poll_until(Duration::from_secs(10), || {
-        let client = client.clone();
-        async move { matches!(client.get_node(&followed).await, Ok(Some(_))) }
-    })
-    .await;
-    assert!(ready, "primed node doc did not appear within 10s");
-
-    let ts = Timestamp::try_from(crate::test::TIMESTAMP + 2).unwrap();
-    indexer
-        .handle_event(
-            &Event::NodeAnnounced {
-                nid: followed,
-                alias: Alias::new("announced"),
-                timestamp: ts,
-                features: Features::SEED,
-                addresses: vec![],
-            },
-            &mut HashSet::new(),
-        )
-        .await
-        .expect("handle followed announcement");
-    indexer
-        .handle_event(
-            &Event::NodeAnnounced {
-                nid: laptop,
-                alias: Alias::new("laptop"),
-                timestamp: ts,
-                features: Features::NONE,
-                addresses: vec![],
-            },
-            &mut HashSet::new(),
-        )
-        .await
-        .expect("handle laptop announcement");
-
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let doc = client
-        .get_node(&followed)
-        .await
-        .expect("get followed node")
-        .expect("followed node document present");
-    assert_eq!(doc.alias.as_deref(), Some("local-name"));
-    assert!(matches!(client.get_node(&laptop).await, Ok(None)));
-
-    indexer
-        .handle_event(
-            &Event::NodeAnnounced {
-                nid: laptop,
-                alias: Alias::new("laptop"),
-                timestamp: ts,
-                features: Features::SEED,
-                addresses: vec![],
-            },
-            &mut HashSet::new(),
-        )
-        .await
-        .expect("handle laptop seed announcement");
-    let appeared = poll_until(Duration::from_secs(10), || {
-        let client = client.clone();
-        async move {
-            matches!(client.get_node(&laptop).await, Ok(Some(d)) if d.alias.as_deref() == Some("laptop"))
-        }
-    })
-    .await;
-    assert!(
-        appeared,
-        "seed announcement did not create the node document within 10s"
-    );
 }
 
 #[tokio::test]

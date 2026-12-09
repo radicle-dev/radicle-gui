@@ -66,14 +66,12 @@
 
 ### radicle-search
 
-- **Six indexes**: radicle-search publishes six indexes (repos, issues, patches,
-  nodes, policies, inventory) with issue/patch full-text fields and participant
-  DIDs
-- **Releases index**: a seventh index, `releases`, holds release COBs with
-  tag/commit text, artifact names and URLs, participant DIDs, and whether a
-  delegate created the release and whether a trusted party redacted every
-  artifact. The repo index carries the release counts in the four buckets of
-  `cobs.releases`
+- **Four indexes**: radicle-search publishes four indexes: repos, issues,
+  patches and releases. The issue and patch indexes hold the full-text fields
+  and participant DIDs. The releases index holds the tag or commit text,
+  artifact names and URLs, participant DIDs, and whether a delegate created the
+  release and whether a trusted party redacted every artifact. The indexes hold
+  only what search needs: httpd loads each hit from the node
 - **Repos without a project payload**: radicle-search indexes a public repo
   without a `xyz.radicle.project` payload, leaving out its name, description and
   default branch, so httpd's index-backed activity and seeding sorts list it

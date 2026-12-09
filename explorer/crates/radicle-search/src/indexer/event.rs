@@ -1,5 +1,5 @@
 use radicle::identity::RepoId;
-use radicle::node::{Alias, Event, Features, NodeId};
+use radicle::node::Event;
 
 #[derive(Debug)]
 pub(super) enum EventCategory {
@@ -11,14 +11,6 @@ pub(super) enum EventCategory {
 pub(super) enum EventClass {
     /// An event about a repository's refs or seeding status.
     Repo(RepoId, EventCategory),
-    /// A node announced itself (alias may have changed).
-    Node {
-        nid: NodeId,
-        alias: Alias,
-        features: Features,
-    },
-    /// A node announced its full inventory.
-    Inventory { nid: NodeId, inventory: Vec<RepoId> },
 }
 
 pub(super) fn classify_event(event: &Event) -> Option<EventClass> {
@@ -31,20 +23,8 @@ pub(super) fn classify_event(event: &Event) -> Option<EventClass> {
         // periodic rescan refreshes anyway. Any peer can emit them at will
         // by flapping its connection, so reindexing on them is a DoS vector.
         Event::SeedDiscovered { .. } | Event::SeedDropped { .. } => None,
-        Event::NodeAnnounced {
-            nid,
-            alias,
-            features,
-            ..
-        } => Some(EventClass::Node {
-            nid: *nid,
-            alias: alias.clone(),
-            features: *features,
-        }),
-        Event::InventoryAnnounced { nid, inventory, .. } => Some(EventClass::Inventory {
-            nid: *nid,
-            inventory: inventory.clone(),
-        }),
+        // Node and inventory announcements change nothing that search
+        // indexes.
         _ => None,
     }
 }
@@ -129,50 +109,26 @@ mod test {
     }
 
     #[test]
-    fn node_announced_is_classified() {
-        use std::str::FromStr;
-        let nid =
-            radicle::node::NodeId::from_str("z6MknSLrJoTcukLrE435hVNQT4JUhbvWLX4kUzqkEStBU8Vi")
-                .unwrap();
-        let event = radicle::node::Event::NodeAnnounced {
-            nid,
-            alias: radicle::node::Alias::new("seed"),
-            timestamp: radicle::node::Timestamp::try_from(1755700000u64).unwrap(),
-            features: radicle::node::Features::SEED,
-            addresses: vec![],
-        };
-        match classify_event(&event) {
-            Some(EventClass::Node {
-                nid: n,
-                alias,
-                features,
-            }) => {
-                assert_eq!(n, nid);
-                assert_eq!(alias.to_string(), "seed");
-                assert_eq!(features, radicle::node::Features::SEED);
-            }
-            other => panic!("unexpected classification: {:?}", other.is_some()),
-        }
-    }
-
-    #[test]
-    fn inventory_announced_is_classified() {
+    fn node_and_inventory_announcements_are_ignored() {
         use std::str::FromStr;
         let nid =
             radicle::node::NodeId::from_str("z6MknSLrJoTcukLrE435hVNQT4JUhbvWLX4kUzqkEStBU8Vi")
                 .unwrap();
         let rid = radicle::identity::RepoId::from_str("rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp").unwrap();
-        let event = radicle::node::Event::InventoryAnnounced {
+        let timestamp = radicle::node::Timestamp::try_from(1755700000u64).unwrap();
+        let node = radicle::node::Event::NodeAnnounced {
+            nid,
+            alias: radicle::node::Alias::new("seed"),
+            timestamp,
+            features: radicle::node::Features::SEED,
+            addresses: vec![],
+        };
+        let inventory = radicle::node::Event::InventoryAnnounced {
             nid,
             inventory: vec![rid],
-            timestamp: radicle::node::Timestamp::try_from(1755700000u64).unwrap(),
+            timestamp,
         };
-        match classify_event(&event) {
-            Some(EventClass::Inventory { nid: n, inventory }) => {
-                assert_eq!(n, nid);
-                assert_eq!(inventory, vec![rid]);
-            }
-            other => panic!("unexpected classification: {:?}", other.is_some()),
-        }
+        assert!(classify_event(&node).is_none());
+        assert!(classify_event(&inventory).is_none());
     }
 }

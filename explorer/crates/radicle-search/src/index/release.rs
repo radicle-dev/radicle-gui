@@ -10,7 +10,7 @@ use radicle_artifact::Release;
 use radicle_artifact::display::{CommitTitle, TagName};
 use serde::{Deserialize, Serialize};
 
-use crate::index::{self, SCHEMA_VERSION, cob, repo};
+use crate::index::{self, SCHEMA_VERSION, cob};
 
 pub const SEARCHABLE: &[&str] = &[
     "title",
@@ -39,7 +39,6 @@ pub struct Document {
     pub dids: Vec<Did>,
     pub creator_is_delegate: bool,
     pub redacted: bool,
-    pub cob: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,9 +57,9 @@ impl Document {
         release: &Release,
         text: Text,
         delegates: &Delegates,
-    ) -> Result<Self, serde_json::Error> {
+    ) -> Self {
         let artifacts = release.artifacts();
-        Ok(Self {
+        Self {
             v: SCHEMA_VERSION,
             id: cob::doc_id(rid, id),
             rid,
@@ -77,23 +76,8 @@ impl Document {
             dids: participants(release),
             creator_is_delegate: delegates.contains(release.creator()),
             redacted: release.is_fully_redacted(&trusted(delegates)),
-            cob: serde_json::to_string(release)?,
-        })
+        }
     }
-}
-
-/// The repo's release counts, from the release documents built for it.
-pub fn counts(docs: &[Document]) -> repo::ReleaseCounts {
-    docs.iter()
-        .fold(repo::ReleaseCounts::default(), |mut counts, doc| {
-            match (doc.creator_is_delegate, doc.redacted) {
-                (true, false) => counts.delegate += 1,
-                (true, true) => counts.delegate_redacted += 1,
-                (false, false) => counts.other += 1,
-                (false, true) => counts.other_redacted += 1,
-            }
-            counts
-        })
 }
 
 pub fn participants(release: &Release) -> Vec<Did> {
@@ -178,46 +162,6 @@ mod tests {
     use radicle_artifact::Release;
 
     #[test]
-    fn counts_bucket_by_creator_and_redaction() {
-        let rid = RepoId::from_str("rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp").unwrap();
-        let doc = |creator_is_delegate, redacted| Document {
-            v: SCHEMA_VERSION,
-            id: cob::doc_id(rid, "deadbeef"),
-            rid,
-            cob_id: "deadbeef".to_string(),
-            timestamp: 0,
-            title: None,
-            tag_name: None,
-            description: String::new(),
-            artifact_names: vec![],
-            artifact_urls: vec![],
-            dids: vec![],
-            creator_is_delegate,
-            redacted,
-            cob: "{}".to_string(),
-        };
-
-        let docs = [
-            doc(true, false),
-            doc(true, false),
-            doc(true, true),
-            doc(false, false),
-            doc(false, true),
-            doc(false, true),
-        ];
-
-        assert_eq!(
-            counts(&docs),
-            repo::ReleaseCounts {
-                delegate: 2,
-                delegate_redacted: 1,
-                other: 1,
-                other_redacted: 2,
-            }
-        );
-    }
-
-    #[test]
     fn release_document_serializes_to_spec_shape() {
         let rid = RepoId::from_str("rad:z4FucBZHZMCsxTyQE1dfE2YR59Qbp").unwrap();
         let did =
@@ -236,7 +180,6 @@ mod tests {
             dids: vec![did],
             creator_is_delegate: true,
             redacted: false,
-            cob: "{}".to_string(),
         };
 
         assert_eq!(
@@ -255,7 +198,6 @@ mod tests {
                 "dids": ["did:key:z6MknSLrJoTcukLrE435hVNQT4JUhbvWLX4kUzqkEStBU8Vi"],
                 "creatorIsDelegate": true,
                 "redacted": false,
-                "cob": "{}",
             })
         );
     }
@@ -330,7 +272,7 @@ mod tests {
         let repo = profile.storage.repository(rid).unwrap();
         let doc_at = repo.identity_doc().unwrap();
 
-        let doc = Document::new(rid, &id, &release, Text::default(), doc_at.delegates()).unwrap();
+        let doc = Document::new(rid, &id, &release, Text::default(), doc_at.delegates());
 
         assert_eq!(doc.v, SCHEMA_VERSION);
         assert_eq!(doc.id, cob::doc_id(rid, id));
@@ -342,8 +284,6 @@ mod tests {
         assert_eq!(doc.dids, vec![*release.creator()]);
         assert!(doc.creator_is_delegate);
         assert!(!doc.redacted);
-        let roundtrip: Release = serde_json::from_str(&doc.cob).unwrap();
-        assert_eq!(roundtrip, release);
     }
 
     #[test]
@@ -353,7 +293,7 @@ mod tests {
         let repo = profile.storage.repository(rid).unwrap();
         let doc_at = repo.identity_doc().unwrap();
 
-        let doc = Document::new(rid, &id, &release, Text::default(), doc_at.delegates()).unwrap();
+        let doc = Document::new(rid, &id, &release, Text::default(), doc_at.delegates());
 
         assert!(!doc.creator_is_delegate);
     }
@@ -382,7 +322,7 @@ mod tests {
             .unwrap();
         let doc_at = repo.identity_doc().unwrap();
 
-        let doc = Document::new(rid, &id, &release, Text::default(), doc_at.delegates()).unwrap();
+        let doc = Document::new(rid, &id, &release, Text::default(), doc_at.delegates());
 
         assert!(doc.redacted);
         assert!(release.is_fully_redacted(&trusted(doc_at.delegates())));

@@ -245,7 +245,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_failed_maps_to_503() {
-        let err: Error = radicle_search::query::SearchError::SchemaMismatch.into();
+        let err: Error = radicle_search::query::SearchError::Timeout.into();
         let response = err.into_response();
 
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
