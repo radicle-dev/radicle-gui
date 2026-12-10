@@ -13,6 +13,7 @@ use radicle::storage::refs::sigrefs::git::object::Reader as _;
 use radicle::storage::refs::{REFS_BLOB_PATH, RefsAt};
 use radicle::storage::{self, ReadStorage};
 use radicle_types::repo::RefUpdate;
+use radicle_types::traits::job::{is_job_ref, job_events_live, job_refs_changed};
 use tauri::{AppHandle, Emitter};
 
 /// Above this many refs, an update is sent as repository-wide instead, which
@@ -61,7 +62,16 @@ fn forward(app: AppHandle, node: Node, mut resolver: Resolver) {
                 for event in events {
                     match event {
                         Ok(event) => {
+                            let jobs_listed = creates_or_deletes_job_refs(&event);
                             if let Some(update) = resolver.ref_update(event) {
+                                if jobs_listed.unwrap_or_else(|| {
+                                    update
+                                        .refs
+                                        .as_ref()
+                                        .is_none_or(|refs| refs.iter().any(|r| is_job_ref(r)))
+                                }) {
+                                    job_refs_changed();
+                                }
                                 let _ = app.emit("ref_update", update);
                             }
                         }
@@ -71,6 +81,7 @@ fn forward(app: AppHandle, node: Node, mut resolver: Resolver) {
                             e @ (node::Error::InvalidJson { .. } | node::Error::Command { .. }),
                         ) => {
                             log::debug!("Skipping a node event: {e}");
+                            job_refs_changed();
                         }
                         Err(e) => {
                             log::warn!("Node event subscription ended: {e}");
@@ -132,6 +143,7 @@ struct Live;
 impl Live {
     fn start() -> Self {
         LIVE.store(true, Ordering::Relaxed);
+        job_events_live(true);
         Live
     }
 }
@@ -139,6 +151,7 @@ impl Live {
 impl Drop for Live {
     fn drop(&mut self) {
         LIVE.store(false, Ordering::Relaxed);
+        job_events_live(false);
     }
 }
 
@@ -194,6 +207,21 @@ impl Resolver {
             parse_refs(&blob.bytes)
         };
         announced_refs(&mut self.seen, rid, refs, load)
+    }
+}
+
+/// Whether `event` may have created or deleted job refs, which a kept listing
+/// of them misses, or `None` if only the refs it names tell. Updated job refs
+/// don't matter: a listing names refs, which are read when jobs are loaded.
+fn creates_or_deletes_job_refs(event: &Event) -> Option<bool> {
+    match event {
+        Event::RefsFetched { updated, .. } => Some(updated.iter().any(|update| match update {
+            storage::RefUpdate::Created { name, .. } | storage::RefUpdate::Deleted { name, .. } => {
+                is_job_ref(name.as_str())
+            }
+            storage::RefUpdate::Updated { .. } | storage::RefUpdate::Skipped { .. } => false,
+        })),
+        _ => None,
     }
 }
 
@@ -265,7 +293,10 @@ mod tests {
     use radicle::storage::RefUpdate as Update;
     use radicle_types::repo::RefUpdate;
 
-    use super::{Backoff, MAX_REFS, Resolver, announced_refs, changed_refs, parse_refs};
+    use super::{
+        Backoff, MAX_REFS, Resolver, announced_refs, changed_refs, creates_or_deletes_job_refs,
+        parse_refs,
+    };
 
     fn oid(c: char) -> Oid {
         Oid::from_str(&c.to_string().repeat(40)).unwrap()
@@ -427,6 +458,45 @@ mod tests {
             rid: rid(),
             updated,
         }
+    }
+
+    #[test]
+    fn only_created_or_deleted_job_refs_change_the_job_listing() {
+        let job = format!(
+            "refs/namespaces/{}/refs/cobs/xyz.radworks.job/{}",
+            nid(),
+            oid('c')
+        );
+        let issue = format!("refs/namespaces/{}/refs/cobs/xyz.radicle.issue/1", nid());
+        let updated = Update::Updated {
+            name: name(&job),
+            old: oid('a'),
+            new: oid('b'),
+        };
+        let created = |name| Update::Created {
+            name,
+            oid: oid('a'),
+        };
+
+        assert_eq!(
+            creates_or_deletes_job_refs(&fetched(vec![updated.clone()])),
+            Some(false)
+        );
+        assert_eq!(
+            creates_or_deletes_job_refs(&fetched(vec![updated, created(name(&job))])),
+            Some(true)
+        );
+        assert_eq!(
+            creates_or_deletes_job_refs(&fetched(vec![Update::Deleted {
+                name: name(&job),
+                oid: oid('a'),
+            }])),
+            Some(true)
+        );
+        assert_eq!(
+            creates_or_deletes_job_refs(&fetched(vec![created(name(&issue))])),
+            Some(false)
+        );
     }
 
     #[test]
