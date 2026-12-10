@@ -1,15 +1,17 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use radicle::cob::store::access::ReadOnly;
 use radicle::git::Oid;
 use radicle::identity;
 use radicle::storage::ReadStorage;
 use radicle::storage::git::Repository;
-use radicle_job::index::JobIndex;
-use radicle_job::{JobId, Jobs as JobsStore};
+use radicle_job::index::{JobIndex, JobRefs};
+use radicle_job::{JobId, Jobs as JobsStore, TYPENAME};
 
 use crate::cobs::job;
 use crate::error::Error;
@@ -59,7 +61,14 @@ impl JobIndex for MemoryIndex {
 /// first read, which takes 20 to 60 ms.
 static REPOSITORIES: Mutex<Vec<(PathBuf, identity::RepoId, Shared)>> = Mutex::new(Vec::new());
 
-type Shared = Arc<Mutex<Repository>>;
+type Shared = Arc<Mutex<Handle>>;
+
+/// A repository of a recent job lookup, with the job refs that its latest
+/// lookup listed.
+struct Handle {
+    repo: Repository,
+    listing: Option<(JobRefs, Stamp)>,
+}
 
 /// How many repositories [`REPOSITORIES`] keeps open.
 const OPEN_REPOSITORIES: usize = 4;
@@ -76,7 +85,10 @@ fn repository(profile: &radicle::Profile, rid: identity::RepoId) -> Result<Share
         None => (
             storage,
             rid,
-            Arc::new(Mutex::new(profile.storage.repository(rid)?)),
+            Arc::new(Mutex::new(Handle {
+                repo: profile.storage.repository(rid)?,
+                listing: None,
+            })),
         ),
     };
     let repo = entry.2.clone();
@@ -88,6 +100,59 @@ fn repository(profile: &radicle::Profile, rid: identity::RepoId) -> Result<Share
     Ok(repo)
 }
 
+/// Whether node events arrive. Kept listings of job refs are used only then.
+static EVENTS_LIVE: AtomicBool = AtomicBool::new(false);
+
+/// Counts the events that may have created or deleted job refs, and every
+/// start and stop of node events.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// When a listing of job refs was taken.
+#[derive(Clone, Copy, Debug)]
+struct Stamp {
+    at: Instant,
+    generation: u64,
+}
+
+impl Stamp {
+    /// How long a listing is used at most, since the node doesn't report
+    /// every change, e.g., a job written without being announced.
+    const EXPIRY: Duration = Duration::from_secs(60);
+
+    fn now() -> Self {
+        Self {
+            at: Instant::now(),
+            generation: GENERATION.load(Ordering::SeqCst),
+        }
+    }
+
+    /// Whether a listing taken at `self` still names every job ref at `now`.
+    fn current(&self, now: Stamp, live: bool) -> bool {
+        live && self.generation == now.generation
+            && now.at.saturating_duration_since(self.at) < Self::EXPIRY
+    }
+}
+
+/// Node events start or stop arriving. Kept listings of job refs are dropped
+/// either way, since events may have been missed.
+pub fn job_events_live(live: bool) {
+    // Bumped on both sides, so that no lookup sees the new state with an old
+    // listing.
+    job_refs_changed();
+    EVENTS_LIVE.store(live, Ordering::SeqCst);
+    job_refs_changed();
+}
+
+/// Drops kept listings, since job refs may have been created or deleted.
+pub fn job_refs_changed() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Whether `name` is a job ref, in any namespace.
+pub fn is_job_ref(name: &str) -> bool {
+    name.contains(&format!("refs/cobs/{}/", *TYPENAME))
+}
+
 pub trait Jobs: Profile {
     /// The jobs with runs of each of `commits`, in the same order.
     fn jobs_by_commits(
@@ -96,12 +161,25 @@ pub trait Jobs: Profile {
         commits: Vec<Oid>,
     ) -> Result<Vec<Vec<job::Job>>, Error> {
         let profile = self.profile();
-        let repo = repository(&profile, rid)?;
-        let repo = repo.lock().unwrap_or_else(PoisonError::into_inner);
+        let handle = repository(&profile, rid)?;
+        let mut handle = handle.lock().unwrap_or_else(PoisonError::into_inner);
+        let Handle { repo, listing } = &mut *handle;
         let aliases = &profile.aliases();
 
         let jobs = JobsStore::open(&*repo, ReadOnly)?;
-        let indexed = jobs.indexed(&mut MemoryIndex)?;
+        let now = Stamp::now();
+        let kept = listing
+            .as_ref()
+            .filter(|(_, at)| at.current(now, EVENTS_LIVE.load(Ordering::SeqCst)))
+            .map(|(refs, _)| refs.clone());
+        let indexed = match kept {
+            Some(refs) => jobs.indexed_with(&mut MemoryIndex, &refs)?,
+            None => {
+                let indexed = jobs.indexed(&mut MemoryIndex)?;
+                *listing = Some((indexed.job_refs(), now));
+                indexed
+            }
+        };
 
         commits
             .iter()
@@ -122,6 +200,7 @@ pub trait Jobs: Profile {
 mod test {
     use std::convert::Infallible;
     use std::path::Path;
+    use std::time::Duration;
 
     use radicle::cob::store::access::{ReadOnly, WriteAs};
     use radicle::cob::{self, Contents, Create, Entry, Evaluate, Version};
@@ -132,8 +211,33 @@ mod test {
     use radicle::test::fixtures;
     use radicle_job::{JobId, Jobs as JobsStore, TYPENAME};
 
-    use crate::traits::job::Jobs;
+    use crate::traits::job::{Jobs, Stamp, is_job_ref};
     use crate::{AppState, test};
+
+    #[test]
+    fn job_refs_are_named_in_any_namespace() {
+        let job = "refs/cobs/xyz.radworks.job/81d3d3a0ff8614e6d3be4106c968fb29dc33d597";
+        let fetched =
+            format!("refs/namespaces/z6MkkfM3tPXNPrPevKr3uSiQtHPuwnNhu2yUVjgd2jXVsVz5/{job}");
+
+        assert!(is_job_ref(job));
+        assert!(is_job_ref(&fetched));
+        assert!(!is_job_ref("refs/cobs/xyz.radicle.issue/1"));
+    }
+
+    #[test]
+    fn a_listing_is_current_until_an_event_or_its_expiry() {
+        let taken = Stamp::now();
+        let later = |by: Duration, events: u64| Stamp {
+            at: taken.at + by,
+            generation: taken.generation + events,
+        };
+
+        assert!(taken.current(later(Duration::from_secs(1), 0), true));
+        assert!(!taken.current(later(Duration::from_secs(1), 0), false));
+        assert!(!taken.current(later(Duration::from_secs(1), 1), true));
+        assert!(!taken.current(later(Stamp::EXPIRY, 0), true));
+    }
 
     /// Accepts any contents, to write a job that the job store can't load.
     struct Raw;
