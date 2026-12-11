@@ -364,13 +364,14 @@
           status: undefined,
           take: undefined,
         }),
-        invoke<Issue[]>("list_issues", {
+        // Asks for every issue. Without a status, only open ones come back.
+        invoke<PaginatedQuery<Issue[]>>("list_issues", {
           rid: targetRid,
-          status: undefined,
+          status: "all",
         }),
       ]);
       patchesAuthoredByDid = countBy(patches.content, p => p.author.did);
-      issuesAuthoredByDid = countBy(issues, i => i.author.did);
+      issuesAuthoredByDid = countBy(issues.content, i => i.author.did);
       lastActivityRid = targetRid;
       activityLoaded = true;
     } catch (error) {

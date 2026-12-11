@@ -4,6 +4,7 @@ import type { RadiclePeer } from "@tests/support/peerManager.js";
 import * as Fs from "node:fs/promises";
 import * as Path from "node:path";
 
+import * as issue from "@tests/support/cobs/issue.js";
 import * as patch from "@tests/support/cobs/patch.js";
 import { cobRid, expect, reload, test } from "@tests/support/fixtures.js";
 import { createRepo } from "@tests/support/repo.js";
@@ -233,6 +234,26 @@ test("compares a revision with the previous one from the revision picker", async
   await expectComparedToPrevious(page);
 
   await endComparison(page);
+});
+
+test("the author's card counts their patches and issues in the repo", async ({
+  page,
+  peer,
+}) => {
+  const { rid, patchId, repoFolder } = await createPatch(peer);
+  await issue.create(peer, "Still open", "", [], { cwd: repoFolder });
+  const closed = await issue.create(peer, "Already closed", "", [], {
+    cwd: repoFolder,
+  });
+  await peer.rad(["issue", "state", closed, "--closed"], { cwd: repoFolder });
+
+  await page.goto(`/repos/${rid}/patches/${patchId}`);
+  await page.locator(".node-id-trigger").first().hover();
+
+  const card = page.locator(".node-id-card");
+  await expect(card.getByText("1 patch", { exact: true })).toBeVisible();
+  // A closed issue counts too.
+  await expect(card.getByText("2 issues", { exact: true })).toBeVisible();
 });
 
 test("shows reviews from other peers", async ({ page }) => {
