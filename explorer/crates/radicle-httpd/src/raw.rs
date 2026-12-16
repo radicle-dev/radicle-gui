@@ -18,6 +18,7 @@ use radicle::profile::Profile;
 use radicle::storage::{ReadRepository, ReadStorage};
 use radicle_surf::Repository;
 use tokio::io::BufReader;
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::api::query::RawQuery;
 use crate::axum_extra::Path;
@@ -25,6 +26,8 @@ use crate::children::Truncated;
 use crate::error::RawError as Error;
 
 const MAX_BLOB_SIZE: usize = 10_485_760;
+
+const RAW_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 /// Whether the `zstd` binary that `tar.zst` archives shell out to is in `PATH`.
 static ZSTD_AVAILABLE: LazyLock<bool> = LazyLock::new(|| {
@@ -127,6 +130,14 @@ pub fn router(profile: Arc<Profile>, aliases: Arc<HashMap<String, RepoId>>) -> R
         .route("/{rid}/head/{*path}", get(file_by_canonical_head_handler))
         .route("/{rid}/archive/{*refname}", get(archive_by_refname_handler))
         .route("/{rid}/blobs/{oid}", get(file_by_oid_handler))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(RAW_CONTENT_SECURITY_POLICY),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
         .with_state((profile, aliases))
 }
 
@@ -353,9 +364,19 @@ fn blob_response(
         .or_else(|| infer::get(blob.content()).map(|i| i.mime_type()))
         .unwrap_or("application/octet-stream");
 
-    response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime)?);
+    response_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(non_document_mime(mime))?,
+    );
 
     Ok::<_, Error>((StatusCode::OK, response_headers, blob.content().to_owned()))
+}
+
+fn non_document_mime(mime: &str) -> &str {
+    match mime {
+        "text/html" | "application/xhtml+xml" | "text/xml" | "application/xml" => "text/plain",
+        _ => mime,
+    }
 }
 
 async fn file_by_oid_handler(
@@ -374,7 +395,7 @@ async fn file_by_oid_handler(
 
     let blob = repo.blob(oid)?;
     let content = blob.content();
-    let mime = infer::get(content).map(|i| i.mime_type().to_string());
+    let mime = infer::get(content).map(|i| i.mime_type());
     let mut response_headers = HeaderMap::new();
 
     if blob.size() > MAX_BLOB_SIZE {
@@ -383,7 +404,9 @@ async fn file_by_oid_handler(
 
     response_headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&mime.unwrap_or("application/octet-stream".to_string()))?,
+        HeaderValue::from_str(non_document_mime(
+            mime.unwrap_or("application/octet-stream"),
+        ))?,
     );
 
     Ok::<_, Error>((StatusCode::OK, response_headers, content.to_vec()))

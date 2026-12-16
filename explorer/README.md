@@ -47,6 +47,11 @@ There are several ways to deploy the UI publicly. Here are two common options:
 1. Fork this repository to create your own version
 2. Configure your hosting provider to deploy the forked repository
 
+If you also run a seed node, serve the UI from a different subdomain than
+`radicle-httpd`, e.g. `explorer.example.com` and `seed.example.com`. The files
+`radicle-httpd` serves under `/raw/` come from repositories, which may be
+untrusted, so they shouldn't share an origin with the UI.
+
 **Add Rewrite Rules for Client-Side Routing**
 
 Explorer is a single-page application (SPA). To ensure that all routes are
