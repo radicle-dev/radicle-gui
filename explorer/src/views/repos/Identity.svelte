@@ -2,11 +2,14 @@
   import type { BaseUrl, Repo } from "@http-client";
   import type { RepoNode } from "./router";
 
+  import * as modal from "@app/lib/modal";
   import { defaultBranchName, formatRepositoryId } from "@app/lib/utils";
 
   import Badge from "@app/components/Badge.svelte";
+  import Button from "@app/components/Button.svelte";
   import Icon from "@app/components/Icon.svelte";
   import Id from "@app/components/Id.svelte";
+  import IdentityJsonModal from "@app/modals/IdentityJsonModal.svelte";
   import Layout from "./Layout.svelte";
   import Link from "@app/components/Link.svelte";
   import NodeId from "@app/components/NodeId.svelte";
@@ -23,6 +26,39 @@
   );
   $: majority = Math.floor(repo.delegates.length / 2) + 1;
   $: aliases = new Map(repo.delegates.map(d => [d.id, d.alias]));
+
+  // httpd doesn't serve the signed document, so this rebuilds it from the
+  // fields it does return: the same content, without the version.
+  function documentJson(repo: Repo): string {
+    const project = repo.payloads["xyz.radicle.project"];
+    const crefs = repo.payloads["xyz.radicle.crefs"];
+    const payload: Record<string, unknown> = {};
+    if (project) {
+      payload["xyz.radicle.project"] = project.data;
+    }
+    if (crefs) {
+      payload["xyz.radicle.crefs"] = crefs.data;
+    }
+    return JSON.stringify(
+      {
+        payload,
+        delegates: repo.delegates.map(d => d.id),
+        threshold: repo.threshold,
+        ...(repo.visibility.type === "private"
+          ? { visibility: repo.visibility }
+          : {}),
+      },
+      null,
+      2,
+    );
+  }
+
+  function showJson() {
+    modal.show({
+      component: IdentityJsonModal,
+      props: { json: documentJson(repo) },
+    });
+  }
 </script>
 
 <style>
@@ -47,6 +83,9 @@
     flex-wrap: wrap;
     gap: 0.5rem;
     margin-bottom: 0.625rem;
+  }
+  .section-action {
+    margin-left: auto;
   }
   .section-title {
     font: var(--txt-body-m-medium);
@@ -158,6 +197,12 @@
     <div class="section">
       <div class="section-head">
         <h2 class="section-title">Document</h2>
+        <div class="section-action">
+          <Button variant="outline" size="small" on:click={showJson}>
+            <Icon name="code" />
+            View JSON
+          </Button>
+        </div>
       </div>
       <div class="fields">
         {#if defaultBranch}
