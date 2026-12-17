@@ -2,11 +2,9 @@
 members = ["crates/*"]
 resolver = "2"
 
-[patch.crates-io]
-radicle-job = {
-    git = "https://seed.radicle.dev/z2UcCU1LgMshWvXj6hXSDDrwB8q8M",
-    rev = "2e6c3150b7c5e22663285ee81f0ee1d66726bc2a"
-}
+[patch.crates-io.radicle-job]
+git = "https://seed.radicle.dev/z2UcCU1LgMshWvXj6hXSDDrwB8q8M"
+rev = "2e6c3150b7c5e22663285ee81f0ee1d66726bc2a"
 
 [workspace.package]
 license = "MIT OR Apache-2.0"
