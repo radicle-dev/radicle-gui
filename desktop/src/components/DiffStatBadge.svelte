@@ -13,8 +13,10 @@
     display: flex;
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--border-radius-sm);
+    flex-shrink: 0;
     height: 1.5rem;
     overflow: hidden;
+    white-space: nowrap;
   }
 
   .insertions {
