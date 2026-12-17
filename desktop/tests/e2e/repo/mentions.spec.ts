@@ -345,3 +345,28 @@ test("a link to a repo that isn't here can be seeded without an explorer page", 
     page.getByRole("navigation").getByRole("link", { name: /garden/ }),
   ).toBeVisible({ timeout: 20_000 });
 });
+
+test("# suggests issues from other repos after this repo's", async ({
+  page,
+  peer,
+}) => {
+  const other = await createProject(peer, "notebook");
+  const project = await openIssue(page, peer);
+
+  await type(page, "#quiet");
+  const rows = page.locator(".suggestion", {
+    hasText: "The notes are too quiet",
+  });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).not.toContainText("notebook");
+  await expect(rows.nth(1)).toContainText("notebook");
+  if (process.env.MENTION_SCREENSHOTS) {
+    await page.screenshot({ path: process.env.MENTION_SCREENSHOTS });
+  }
+
+  await rows.nth(1).click();
+  await expect(commentBox(page)).toHaveValue(
+    `[The notes are too quiet](${other.rid}/cob/xyz.radicle.issue/${other.issueId}) `,
+  );
+  expect(project.rid).not.toBe(other.rid);
+});

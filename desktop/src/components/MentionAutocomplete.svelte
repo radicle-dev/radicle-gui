@@ -93,6 +93,9 @@
 
   const maxUnvouchedPeople = 10;
 
+  // Other repos are searched only once a query narrows them down.
+  const minOtherReposQuery = 2;
+
   const maxDropdownHeight = 384;
 
   const minDropdownHeight = 160;
@@ -244,13 +247,22 @@
     if (requested.scope === "all") {
       collected.push(...(await collectPeople(requested.query)));
     }
-    collected.push(...(await collectCobs()));
+    collected.push(...(await collectCobs(rid)));
 
     if (requested.scope === "all" && requested.query !== "") {
       collected.push(...(await collectRepos()));
     }
 
-    return rank(collected, requested.query);
+    const others =
+      requested.query.length >= minOtherReposQuery
+        ? await collectOtherRepoCobs()
+        : [];
+
+    // This repo's matches come first, then the other repos'.
+    return [
+      ...rank(collected, requested.query),
+      ...rank(others, requested.query),
+    ].slice(0, maxSuggestions);
   }
 
   async function resolveIdentifier(target: Entity): Promise<Suggestion> {
@@ -364,7 +376,7 @@
 
   async function resolvePrefix(prefix: string): Promise<Suggestion[]> {
     const [cobs, commits] = await Promise.all([
-      collectCobs(),
+      collectCobs(rid),
       cachedRepoCommitsByPrefix(rid, prefix).catch(() => []),
     ]);
     const matched = cobs.filter(
@@ -487,7 +499,7 @@
       });
     }
     if (release) {
-      rows.push(releaseRow(release));
+      rows.push(releaseRow(release, rid));
     }
     if (commit && rows.length === 0) {
       rows.push({
@@ -571,11 +583,15 @@
     ].map(({ named: _named, ...row }) => row);
   }
 
-  async function collectRepos(): Promise<Suggestion[]> {
-    const repos = await queryClient
+  async function replicatedRepos() {
+    return await queryClient
       .fetchQuery(repoList(repoListScope.value))
       .then(list => projectsOf(list.repos, labs.actorRepos))
       .catch(() => []);
+  }
+
+  async function collectRepos(): Promise<Suggestion[]> {
+    const repos = await replicatedRepos();
     const ordered = [...repos].sort(
       (a, b) =>
         Number(b.rid === rid) - Number(a.rid === rid) ||
@@ -593,12 +609,30 @@
     }));
   }
 
-  async function collectCobs(): Promise<Suggestion[]> {
+  // Issues, patches and releases of the other replicated repos, each row
+  // naming its repo.
+  async function collectOtherRepoCobs(): Promise<Suggestion[]> {
+    const repos = (await replicatedRepos()).filter(repo => repo.rid !== rid);
+    const perRepo = await Promise.all(
+      repos.map(repo => collectCobs(repo.rid, repo.name)),
+    );
+
+    return perRepo.flat();
+  }
+
+  async function collectCobs(
+    repoRid: string,
+    repoName?: string,
+  ): Promise<Suggestion[]> {
     const [allIssues, allPatches, allReleases] = await Promise.all([
-      cachedListIssueCandidates(rid).catch(() => []),
-      cachedListPatchCandidates(rid).catch(() => []),
-      cachedListReleaseCandidates(rid).catch(() => []),
+      cachedListIssueCandidates(repoRid).catch(() => []),
+      cachedListPatchCandidates(repoRid).catch(() => []),
+      cachedListReleaseCandidates(repoRid).catch(() => []),
     ]);
+    const secondary = (oid: string) =>
+      repoName ? `${repoName} · ${formatOid(oid)}` : formatOid(oid);
+    const haystack = (text: string) =>
+      repoName ? `${text} ${repoName}` : text;
     const rows = [
       ...allIssues.map(issue => ({
         timestamp: issue.timestamp,
@@ -606,16 +640,16 @@
         target: {
           type: "cob",
           kind: "issue",
-          rid,
+          rid: repoRid,
           oid: issue.id,
         } satisfies Entity,
         label: issue.title,
         primary: issue.title,
-        secondary: formatOid(issue.id),
+        secondary: secondary(issue.id),
         icon: (issue.state.status === "open"
           ? "issue"
           : "issue-closed") as IconName,
-        haystack: `${issue.title} ${issue.id}`,
+        haystack: haystack(`${issue.title} ${issue.id}`),
       })),
       ...allPatches.map(patch => ({
         timestamp: patch.timestamp,
@@ -623,18 +657,18 @@
         target: {
           type: "cob",
           kind: "patch",
-          rid,
+          rid: repoRid,
           oid: patch.id,
         } satisfies Entity,
         label: patch.title,
         primary: patch.title,
-        secondary: formatOid(patch.id),
+        secondary: secondary(patch.id),
         icon: patchIcon[patch.state.status],
-        haystack: `${patch.title} ${patch.id}`,
+        haystack: haystack(`${patch.title} ${patch.id}`),
       })),
       ...allReleases.map(release => ({
         timestamp: release.createdAt,
-        ...releaseRow(release),
+        ...releaseRow(release, repoRid, repoName),
       })),
     ];
 
@@ -649,17 +683,22 @@
     );
   }
 
-  function releaseRow(release: Release): Suggestion {
+  function releaseRow(
+    release: Release,
+    repoRid: string,
+    repoName?: string,
+  ): Suggestion {
     const label = releaseTitle(release);
+    const oid = formatOid(release.id);
 
     return {
       key: `release:${release.id}`,
-      target: { type: "cob", kind: "release", rid, oid: release.id },
+      target: { type: "cob", kind: "release", rid: repoRid, oid: release.id },
       label,
       primary: label,
-      secondary: formatOid(release.id),
+      secondary: repoName ? `${repoName} · ${oid}` : oid,
       icon: "parcel",
-      haystack: `${label} ${release.tagName ?? ""} ${release.id}`,
+      haystack: `${label} ${release.tagName ?? ""} ${release.id} ${repoName ?? ""}`,
     };
   }
 
