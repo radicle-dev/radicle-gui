@@ -31,6 +31,7 @@ source of truth for anything inside it.
 | `.github/workflows/` | GitHub CI: `explorer-*.yml` for explorer, `desktop-*.yml` for desktop, `shared-ui.yml` and `shared-core.yml` for the shared packages |
 | `.buildkite/` | Radicle CI pipelines, which mirror the GitHub workflows |
 | `.ryph/` | Dev machine image and setup for agents, see `.ryph/environment.md` |
+| `flake.nix`, `flake.lock` | The Nix flake for both projects, with their derivations in `explorer/nix/` and `desktop/nix/`, see "Nix" below |
 
 ## Working in this repo
 
@@ -103,6 +104,21 @@ cargo cooldown update -p <crate>  # update a crate within the cooldown
     the root
   - Cargo: add an `[[allow.exact]]` entry to `cooldown.toml` with a comment
     naming the advisory and the date it can be removed
+
+## Nix
+
+The flake at the root packages both projects for developers, and its checks
+build each package and run its tests. Nothing runs them in CI, so run
+`nix flake check` after changing:
+
+- a Cargo git dependency: update its entry in `outputHashes` in
+  `desktop/nix/radicle-desktop.nix`
+- a Rust toolchain file: update rust-overlay in `flake.lock`
+- the flake, or the layout or build steps it depends on
+
+To get a new hash, set it to `lib.fakeHash`, run the check and copy the
+`got:` value from the hash mismatch error. npm dependencies need no hash:
+both packages read them from `package-lock.json`.
 
 ## Commit messages
 

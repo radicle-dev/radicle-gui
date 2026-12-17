@@ -1,9 +1,11 @@
 {
   lib,
-  importNpmLock,
+  stdenv,
   rust-bin,
   makeRustPlatform,
   cargo-tauri,
+  importNpmLock,
+  fetchFromGitHub,
   nodejs,
   pkg-config,
   wrapGAppsHook4,
@@ -14,43 +16,66 @@
   webkitgtk_4_1,
   git,
   openssh,
-  system,
   playwright-driver,
-  heartwood,
-  twemoji-assets,
   radicle-node,
-  GIT_HEAD ? null,
+  writableTmpDirAsHomeHook,
+  gitHead ? null,
 }:
 let
-  rTc = rust-bin.fromRustupToolchainFile ./../rust-toolchain.toml;
+  rTc = rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
   rustPlatform = makeRustPlatform {
     cargo = rTc;
     rustc = rTc;
   };
 in
-rustPlatform.buildRustPackage rec {
+rustPlatform.buildRustPackage (finalAttrs: {
   pname = "radicle-desktop";
-  inherit (with builtins; (fromJSON (readFile ./../package.json))) version;
+  version = (lib.importJSON ../crates/radicle-tauri/tauri.conf.json).version;
 
-  src = ./..;
+  src = ../..;
+  cargoRoot = "desktop";
+  buildAndTestSubdir = "desktop";
 
   cargoDeps = rustPlatform.importCargoLock {
-    lockFile = ./../Cargo.lock;
+    lockFile = ../Cargo.lock;
     outputHashes = {
       "radicle-job-0.6.0" = "sha256-tOJCu/XbVA6wJYIKw8KWJl927Mbn6A9b8cEsQt1g120=";
     };
   };
 
-  npmDeps = importNpmLock {
-    inherit version;
-    pname = pname + "-npm-deps";
-    npmRoot = ./..;
+  npmDeps = importNpmLock { npmRoot = ../..; };
+  npmRebuildFlags = [ "--ignore-scripts" ];
+
+  twemojiAssets = fetchFromGitHub {
+    owner = "twitter";
+    repo = "twemoji";
+    tag = "v14.0.2";
+    hash = "sha256-YoOnZ5uVukzi/6bLi22Y8U5TpplPzB7ji42l+/ys5xI=";
+  };
+
+  postPatch = ''
+    patchShebangs desktop/scripts/{copy-katex-assets,check-js,check-rs}
+
+    mkdir -p desktop/public/twemoji
+    cp -t desktop/public/twemoji -r -- ${finalAttrs.twemojiAssets}/assets/svg/*
+    : >desktop/scripts/install-twemoji-assets
+  '';
+
+  env = {
+    HW_RELEASE = "nixpkgs";
+    PLAYWRIGHT_BROWSERS_PATH = playwright-driver.browsers;
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = true;
+    PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = true;
+    RUST_SRC_PATH = "${rTc}/lib/rustlib/src/rust/library";
+  }
+  // lib.optionalAttrs (gitHead != null) {
+    GIT_HEAD = gitHead;
   };
 
   nativeBuildInputs = [
     cargo-tauri.hook
-    nodejs
     importNpmLock.npmConfigHook
+    nodejs
     pkg-config
     wrapGAppsHook4
   ];
@@ -60,59 +85,49 @@ rustPlatform.buildRustPackage rec {
     gtk3
     libsoup_3
     openssl
-    webkitgtk_4_1
-  ];
+  ]
+  ++ lib.optionals stdenv.hostPlatform.isLinux [ webkitgtk_4_1 ];
 
-  propagatedBuildInputs = [
-    radicle-node
-  ];
-
-  postPatch = ''
-    patchShebangs scripts/copy-katex-assets scripts/check-js scripts/check-rs
-    mkdir -p public/twemoji
-    cp -t public/twemoji -r -- ${twemoji-assets}/assets/svg/*
-    : >scripts/install-twemoji-assets
-  '';
+  propagatedBuildInputs = [ radicle-node ];
 
   doCheck = false;
   nativeCheckInputs = [
     git
     openssh
+    radicle-node
+    writableTmpDirAsHomeHook
   ];
 
-  env =
-    {
-      HW_RELEASE = "nix-" + (heartwood.shortRev or "unknown-ref");
-      PLAYWRIGHT_BROWSERS_PATH = playwright-driver.browsers;
-      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = 1;
-      PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = true;
-      RUST_SRC_PATH = "${rTc}/lib/rustlib/src/rust/library";
-    }
-    // (lib.optionalAttrs (GIT_HEAD != null) {
-      inherit GIT_HEAD;
-    });
+  checkPhase = ''
+    runHook preCheck
 
-  preCheck = ''
-    export RAD_HOME="$PWD/_rad-home"
+    pushd desktop
     export RAD_PASSPHRASE=""
     rad auth --alias test
     bins="tests/tmp/bin/heartwood/$HW_RELEASE"
     mkdir -p "$bins"
-    cp -t "$bins" -- ${heartwood.packages.${system}.radicle}/bin/*
-    printf "$HW_RELEASE" >tests/support/heartwood-release
-  '';
+    cp -t "$bins" -- ${radicle-node}/bin/*
+    echo -n "$HW_RELEASE" >tests/support/heartwood-release
 
-  checkPhase = ''
     npm run build:http
     npm run test:unit
     scripts/check-js
     scripts/check-rs
+    popd
+
+    runHook postCheck
   '';
 
-  passthru.env = env;
-  meta = {
-    description = "Radicle Desktop App";
-    license = lib.licenses.gpl3;
-    maintainers = [ ];
+  __darwinAllowLocalNetworking = true;
+
+  passthru = {
+    inherit (finalAttrs) env;
   };
-}
+
+  meta = {
+    description = "Radicle desktop app";
+    license = lib.licenses.gpl3Only;
+    platforms = lib.platforms.unix;
+    mainProgram = "radicle-desktop";
+  };
+})
