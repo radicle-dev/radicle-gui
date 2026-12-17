@@ -714,6 +714,49 @@
     flex-shrink: 0;
     border: 1px solid var(--color-border-subtle);
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .hourglass.waiting {
+      animation: hourglass-rock 4s ease-in-out infinite;
+    }
+    .pending-item.waiting .pending-avatar {
+      animation: pending-pulse 2.4s ease-in-out infinite;
+    }
+    .pending-item.waiting .txt-overflow {
+      animation: pending-breathe 2.4s ease-in-out infinite;
+    }
+  }
+  @keyframes hourglass-rock {
+    0%,
+    15% {
+      transform: rotate(0);
+    }
+    35%,
+    50% {
+      transform: rotate(180deg);
+    }
+    70%,
+    100% {
+      transform: rotate(0);
+    }
+  }
+  @keyframes pending-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.4;
+    }
+  }
+  @keyframes pending-breathe {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.6;
+    }
+  }
   .pending-item .remove-icon {
     display: none;
     margin-left: auto;
@@ -945,10 +988,13 @@
       }
     }}>
     <span class="section-header-label">
-      <span class="icon"><Icon name="hourglass" /></span>
-      Fetching {seededNotReplicated.length > 1
-        ? ` (${seededNotReplicated.length})`
-        : ""}
+      <span class="icon hourglass" class:waiting={$nodeRunning}>
+        <Icon name="hourglass" />
+      </span>
+      Fetching
+      {#if seededNotReplicated.length > 1}
+        <span class="global-counter-badge">{seededNotReplicated.length}</span>
+      {/if}
       <span class="icon">
         <Icon name={fetchingExpanded.value ? "chevron-down" : "chevron-up"} />
       </span>
@@ -960,6 +1006,7 @@
       {#each seededNotReplicated as rid (rid)}
         <div
           class="nav-item pending-item"
+          class:waiting={$nodeRunning}
           title="{$nodeRunning ? 'Fetching' : 'Queued'} {rid}">
           <span class="pending-avatar"></span>
           <span class="txt-overflow">{formatRepositoryId(rid)}</span>
