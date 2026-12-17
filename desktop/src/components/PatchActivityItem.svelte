@@ -182,6 +182,13 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
+  .previous-title {
+    color: var(--color-text-tertiary);
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .no-description {
     color: var(--color-text-tertiary);
     white-space: nowrap;
@@ -625,9 +632,13 @@
         {#if !hideAuthor}<NodeId {...authorForNodeId(op.author)} />{/if}
         <div class="summary-line">
           <span class="summary-secondary">changed title</span>
-          <s class="summary-secondary">{op.previous.title}</s>
+          <s class="previous-title" title={op.previous.title}>
+            {op.previous.title}
+          </s>
           <span class="summary-secondary">→</span>
-          <span class="txt-body-m-medium summary-content">{op.title}</span>
+          <span class="txt-body-m-medium summary-content" title={op.title}>
+            {op.title}
+          </span>
         </div>
         <div class="meta">
           <div class="timestamp" title={absoluteTimestamp(op.timestamp)}>
