@@ -32,6 +32,7 @@ source of truth for anything inside it.
 | `.buildkite/` | Radicle CI pipelines, which mirror the GitHub workflows |
 | `.ryph/` | Dev machine image and setup for agents, see `.ryph/environment.md` |
 | `flake.nix`, `flake.lock` | The Nix flake for both projects, with their derivations in `explorer/nix/` and `desktop/nix/`, see "Nix" below |
+| `scripts/` | `check-nix`, which runs the flake's checks in podman |
 
 ## Working in this repo
 
@@ -109,7 +110,8 @@ cargo cooldown update -p <crate>  # update a crate within the cooldown
 
 The flake at the root packages both projects for developers, and its checks
 build each package and run its tests. Nothing runs them in CI, so run
-`nix flake check` after changing:
+`nix flake check`, or `scripts/check-nix` without Nix (needs podman), after
+changing:
 
 - a Cargo git dependency: update its entry in `outputHashes` in
   `desktop/nix/radicle-desktop.nix`

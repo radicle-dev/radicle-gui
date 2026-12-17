@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+usage() {
+  printf \
+    'Run the checks of the Nix flake for Linux in a podman container, without
+installing Nix. Nix sees the files git tracks, including uncommitted
+changes to them. The Nix store is kept in the podman volume %s
+between runs. To free its space, remove the volume with
+podman volume rm %s. Don't garbage-collect inside it: that also
+deletes the container's own tools.
+
+USAGE:
+  check-nix [-h] [CHECK...]
+
+OPTIONS:
+  CHECK\t\tOnly build this check, e.g. radicle-httpd or radicle-desktop.
+  -h --help\tPrint this help.
+
+Without a CHECK, runs nix flake check, then evaluates the flake for
+every platform.\n' "$volume" "$volume"
+}
+
+volume=radicle-gui-nix
+checks=()
+
+while [ $# -ne 0 ]; do
+  case $1 in
+  --help | -h)
+    usage >&2
+    exit
+    ;;
+  -*)
+    usage >&2
+    exit 1
+    ;;
+  *)
+    checks+=("$1")
+    shift
+    ;;
+  esac
+done
+
+if ! podman info >/dev/null 2>&1; then
+  printf 'podman is not running. Start it with: podman machine start\n' >&2
+  exit 1
+fi
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")
+
+if [ ${#checks[@]} -eq 0 ]; then
+  script="nix flake check -L && nix flake check --no-build --all-systems"
+else
+  script="system=\$(nix eval --impure --raw --expr builtins.currentSystem) && nix build -L --no-link"
+  for check in "${checks[@]}"; do
+    script+=" \".#checks.\$system.$check\""
+  done
+fi
+
+podman run --rm \
+  -v "$volume:/nix" \
+  -v "$repo:$repo" \
+  -w "$root" \
+  -e NIX_CONFIG="experimental-features = nix-command flakes" \
+  docker.io/nixos/nix \
+  sh -c "git config --global --add safe.directory '*' && $script"
