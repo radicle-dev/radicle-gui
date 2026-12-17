@@ -14,6 +14,7 @@
   import { nodeEvents } from "@app/lib/events";
   import { hints } from "@app/lib/hints";
   import { dynamicInterval, poll } from "@app/lib/interval";
+  import { labs } from "@app/lib/labs";
   import { modalStore, show } from "@app/lib/modal";
   import { motion } from "@app/lib/motion";
   import {
@@ -21,6 +22,7 @@
     notificationCount,
     refreshNotificationCount,
   } from "@app/lib/notificationCount.svelte";
+  import { pinnedBoards } from "@app/lib/pinnedBoards.svelte";
   import { queryClient } from "@app/lib/query";
   import * as router from "@app/lib/router";
   import type { SidebarData } from "@app/lib/router/definitions";
@@ -312,6 +314,15 @@
     return $activeRoute.resource === "inbox";
   }
 
+  function isPinnedBoard(rid: string, board: string): boolean {
+    const route = $activeRoute;
+    return (
+      route.resource === "repo.board" &&
+      route.params.repo.rid === rid &&
+      route.params.selected === board
+    );
+  }
+
   function isGuide(): boolean {
     return $activeRoute.resource === "guide";
   }
@@ -543,6 +554,50 @@
   .guide-dismiss:hover {
     color: var(--color-text-primary);
   }
+  .pinned-board {
+    position: relative;
+    display: flex;
+    min-width: 0;
+  }
+  .pinned-board .label {
+    min-width: 0;
+  }
+  .pinned-board-repo {
+    margin-left: auto;
+    min-width: 0;
+    flex: 0 1000 auto;
+    font: var(--txt-body-s-regular);
+    color: var(--color-text-tertiary);
+  }
+  .pinned-board-unpin {
+    position: absolute;
+    top: 50%;
+    right: 0.5rem;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: var(--border-radius-sm);
+    color: var(--color-text-tertiary);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.1s ease;
+  }
+  .pinned-board:hover .pinned-board-unpin,
+  .pinned-board-unpin:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .pinned-board:hover .pinned-board-repo {
+    visibility: hidden;
+  }
+  .pinned-board-unpin:hover {
+    color: var(--color-text-primary);
+  }
   .guide-confirm {
     display: flex;
     flex-direction: column;
@@ -673,6 +728,40 @@
                 </span>
               {/if}
             </a>
+
+            {#if labs.boards}
+              {#each pinnedBoards.list as pin (`${pin.rid}/${pin.board}`)}
+                <div class="pinned-board">
+                  <a
+                    class="nav-item"
+                    class:active={isPinnedBoard(pin.rid, pin.board)}
+                    title="{pin.name} in {pin.repoName}"
+                    href={router.routeToPath({
+                      resource: "repo.board",
+                      rid: pin.rid,
+                      board: pin.board,
+                    })}>
+                    <span class="icon"><Icon name="dashboard" /></span>
+                    <span class="label txt-overflow">{pin.name}</span>
+                    {#if !mini}
+                      <span class="pinned-board-repo txt-overflow">
+                        {pin.repoName}
+                      </span>
+                    {/if}
+                  </a>
+                  {#if !mini}
+                    <button
+                      type="button"
+                      class="pinned-board-unpin"
+                      title="Unpin from sidebar"
+                      aria-label="Unpin {pin.name} from sidebar"
+                      onclick={() => pinnedBoards.unpin(pin.rid, pin.board)}>
+                      <Icon name="pin-filled" />
+                    </button>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
 
             <SidebarRepoList
               initialRepos={sidebarData.repos}

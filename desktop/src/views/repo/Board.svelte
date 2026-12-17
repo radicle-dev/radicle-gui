@@ -62,6 +62,7 @@
   import { invoke } from "@app/lib/invoke";
   import { show } from "@app/lib/modal";
   import { motion } from "@app/lib/motion";
+  import { pinnedBoards } from "@app/lib/pinnedBoards.svelte";
   import { queryClient } from "@app/lib/query";
   import * as roles from "@app/lib/roles";
   import * as router from "@app/lib/router";
@@ -253,6 +254,24 @@
     return (
       sidebarData.repos.find(r => r.rid === rid)?.name ?? `${rid.slice(0, 12)}…`
     );
+  }
+
+  const pinned = $derived(
+    board !== undefined && pinnedBoards.has(repo.rid, board.id),
+  );
+
+  $effect(() => {
+    if (board) pinnedBoards.rename(repo.rid, board.id, board.name);
+  });
+
+  function togglePinned() {
+    if (!board) return;
+    pinnedBoards.toggle({
+      rid: repo.rid,
+      board: board.id,
+      name: board.name,
+      repoName: repoName(repo.rid),
+    });
   }
 
   function goToBoard(id: string | undefined) {
@@ -1117,6 +1136,9 @@
     background-color: var(--color-surface-subtle);
     color: var(--color-text-primary);
   }
+  .board-actions.pinned {
+    color: var(--color-text-primary);
+  }
   .board-picker:hover {
     background-color: var(--color-surface-subtle);
   }
@@ -1291,6 +1313,17 @@
             <Icon name="ellipsis" />
           </button>
         {/if}
+      {/if}
+      {#if board}
+        <button
+          class="board-actions"
+          class:pinned
+          title={pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+          aria-label={pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+          aria-pressed={pinned}
+          onclick={togglePinned}>
+          <Icon name={pinned ? "pin-filled" : "pin-hollow"} />
+        </button>
       {/if}
       <div class="global-flex" style:margin-left="auto" style:gap="0.5rem">
         {#if board}
