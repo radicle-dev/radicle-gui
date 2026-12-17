@@ -147,6 +147,12 @@ export function itemAssignees(item: Unpositioned): Author[] {
   return [];
 }
 
+export function itemAuthor(item: Unpositioned): Author | undefined {
+  if (item.kind === "issue") return item.issue.author;
+  if (item.kind === "patch") return item.patch.author;
+  return undefined;
+}
+
 export function itemComments(item: Unpositioned): number {
   if (item.kind === "issue") return item.issue.commentCount;
   if (item.kind === "patch") return item.patch.commentCount;

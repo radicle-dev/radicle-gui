@@ -8,6 +8,7 @@ import type { BoardItem } from "@app/lib/board";
 import {
   displayLabels,
   itemAssignees,
+  itemAuthor,
   itemLabels,
   itemTimestamp,
   itemTitle,
@@ -66,6 +67,7 @@ const filtersSchema = z.object({
   assignees: z.array(z.string()),
   priorities: z.array(z.string()),
   labels: z.array(z.string()),
+  authors: z.array(z.string()).default([]),
 });
 
 export type BoardFilters = z.infer<typeof filtersSchema>;
@@ -102,7 +104,13 @@ export function defaultView(): BoardViewSettings {
       "comments",
       "repository",
     ],
-    filters: { types: [], assignees: [], priorities: [], labels: [] },
+    filters: {
+      types: [],
+      assignees: [],
+      priorities: [],
+      labels: [],
+      authors: [],
+    },
     view: "board",
   };
 }
@@ -156,7 +164,8 @@ export function activeFilterCount(filters: BoardFilters): number {
     filters.types.length +
     filters.assignees.length +
     filters.priorities.length +
-    filters.labels.length
+    filters.labels.length +
+    filters.authors.length
   );
 }
 
@@ -166,7 +175,7 @@ export function matchesFilters(
   search: string,
 ): boolean {
   const assignees = itemAssignees(item);
-  const { types, assignees: people, priorities, labels } = filters;
+  const { types, assignees: people, priorities, labels, authors } = filters;
   if (
     types.length > 0 &&
     (item.kind === "unresolved" || !types.includes(item.kind))
@@ -181,6 +190,10 @@ export function matchesFilters(
     )
   ) {
     return false;
+  }
+  if (authors.length > 0) {
+    const author = itemAuthor(item);
+    if (!author || !authors.includes(author.did)) return false;
   }
   if (
     priorities.length > 0 &&

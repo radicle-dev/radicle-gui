@@ -34,7 +34,13 @@
   }
 
   function clear() {
-    filters = { types: [], assignees: [], priorities: [], labels: [] };
+    filters = {
+      types: [],
+      assignees: [],
+      priorities: [],
+      labels: [],
+      authors: [],
+    };
   }
 </script>
 
@@ -125,6 +131,15 @@
         {person.name}
       </Checkbox>
     {/each}
+  </div>
+
+  <div class="section">
+    <span class="heading">Created by</span>
+    <Checkbox
+      checked={has("authors", me)}
+      onchange={() => toggle("authors", me)}>
+      Me
+    </Checkbox>
   </div>
 
   <div class="section">

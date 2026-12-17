@@ -40,6 +40,7 @@ describe("boardView storage", () => {
         assignees: [],
         priorities: [],
         labels: [],
+        authors: [],
       },
     };
     saveView(RID, "board-1", settings);
@@ -66,6 +67,26 @@ describe("boardView storage", () => {
     expect(loadView(RID, "board-1")).toEqual(defaultView());
   });
 
+  test("settings saved before the author filter keep their filters", () => {
+    localStorage.setItem(
+      "boardView",
+      JSON.stringify({
+        [`${RID}/board-1`]: {
+          filters: {
+            types: ["issue"],
+            assignees: [],
+            priorities: [],
+            labels: [],
+          },
+        },
+      }),
+    );
+    expect(loadView(RID, "board-1").filters).toEqual({
+      ...defaultView().filters,
+      types: ["issue"],
+    });
+  });
+
   test("fills in fields missing from stored settings", () => {
     localStorage.setItem(
       "boardView",
@@ -86,8 +107,9 @@ test("activeFilterCount counts every chosen filter", () => {
       assignees: ["a", "b"],
       priorities: [],
       labels: ["bug"],
+      authors: ["c"],
     }),
-  ).toBe(4);
+  ).toBe(5);
 });
 
 function item(
@@ -159,6 +181,15 @@ describe("matchesFilters", () => {
     const filters = { ...none, types: ["patch" as const] };
     expect(matchesFilters(patchItem("p"), filters, "")).toBe(true);
     expect(matchesFilters(item("a"), filters, "")).toBe(false);
+    expect(matchesFilters(unresolved, filters, "")).toBe(false);
+  });
+
+  test("by author, which unresolved cards never have", () => {
+    const filters = { ...none, authors: [alice.did] };
+    expect(matchesFilters(item("a", { author: alice }), filters, "")).toBe(
+      true,
+    );
+    expect(matchesFilters(item("b", { author: bob }), filters, "")).toBe(false);
     expect(matchesFilters(unresolved, filters, "")).toBe(false);
   });
 
