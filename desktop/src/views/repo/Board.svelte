@@ -1,3 +1,23 @@
+<script lang="ts" module>
+  interface ScrollSpot {
+    left: number;
+    columns: Record<string, number>;
+    list: number;
+  }
+
+  // Where each board was scrolled to, so going back to it from an issue or a
+  // patch lands where the user left it. Kept for the session only.
+  const scrollSpots: Record<string, ScrollSpot> = {};
+
+  function scrollParent(el: HTMLElement): HTMLElement | undefined {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const { overflowY } = getComputedStyle(p);
+      if (overflowY === "auto" || overflowY === "scroll") return p;
+    }
+    return undefined;
+  }
+</script>
+
 <script lang="ts">
   import type { Board } from "@bindings/cob/board/Board";
   import type { BoardUpdate } from "@bindings/cob/board/BoardUpdate";
@@ -265,6 +285,73 @@
 
   let boardEl: HTMLElement | undefined = $state();
   let listEl: HTMLElement | undefined = $state();
+
+  const scrollKey = $derived(`${repo.rid}/${board?.id ?? ""}/${view}`);
+
+  function rememberScroll(key: string, target: EventTarget | null) {
+    const spot: ScrollSpot = scrollSpots[key] ?? {
+      left: 0,
+      columns: {},
+      list: 0,
+    };
+    if (boardEl) {
+      spot.left = boardEl.scrollLeft;
+      for (const el of boardEl.querySelectorAll<HTMLElement>(
+        "[data-column] > .cards-scroll",
+      )) {
+        const id = el.parentElement?.dataset.column;
+        if (id) spot.columns[id] = el.scrollTop;
+      }
+    } else if (
+      listEl &&
+      target instanceof HTMLElement &&
+      target.contains(listEl)
+    ) {
+      spot.list = target.scrollTop;
+    }
+    scrollSpots[key] = spot;
+  }
+
+  function restoreScroll(spot: ScrollSpot): boolean {
+    if (boardEl) {
+      boardEl.scrollLeft = spot.left;
+      for (const [id, top] of Object.entries(spot.columns)) {
+        const el = boardEl.querySelector<HTMLElement>(
+          `[data-column="${CSS.escape(id)}"] > .cards-scroll`,
+        );
+        if (el) el.scrollTop = top;
+      }
+      return true;
+    }
+    // The list's scroll area sets itself up a moment after it mounts.
+    const viewport = listEl && scrollParent(listEl);
+    if (!viewport || viewport.scrollHeight - viewport.clientHeight < spot.list)
+      return false;
+    viewport.scrollTop = spot.list;
+    return true;
+  }
+
+  $effect(() => {
+    const key = scrollKey;
+    if (!(view === "board" ? boardEl : listEl)) return;
+    const spot = untrack(() => scrollSpots[key]);
+    let frame = 0;
+    let tries = 0;
+    const tick = () => {
+      if (spot && !restoreScroll(spot) && ++tries < 30)
+        frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    const onScroll = (e: Event) => rememberScroll(key, e.target);
+    document.addEventListener("scroll", onScroll, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("scroll", onScroll, { capture: true });
+    };
+  });
 
   const dnd = new BoardDrag({
     get container() {
