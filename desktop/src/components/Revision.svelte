@@ -1507,14 +1507,10 @@
         {@const threads = data.reviewThreads ?? []}
         {@const hasThreads = threads.length > 0}
         {@const discussion = data.reviewComments ?? []}
-        {@const reviewRecord = (revision.reviews ?? []).find(
-          r => r.id === opId,
-        )}
-        {@const hasReviewComments = (reviewRecord?.comments?.length ?? 0) > 0}
-        {@const reviewEmbeds =
-          [revision, ...revisions]
-            .flatMap(r => r.reviews ?? [])
-            .find(r => r.id === opId)?.embeds ?? []}
+        {@const reviewRecord = [revision, ...revisions]
+          .flatMap(r => r.reviews ?? [])
+          .find(r => r.id === opId)}
+        {@const reviewEmbeds = reviewRecord?.embeds ?? []}
         {@const reviewOp = data.op}
         <ReviewItem
           {rid}
@@ -1528,7 +1524,7 @@
                 await editReviewSummary(opId, summary, reviewOp, reviewEmbeds);
               }
             : undefined}
-          onViewFullReview={hasReviewComments
+          onViewFullReview={reviewRecord
             ? () =>
                 void push({
                   resource: "repo.patch",
