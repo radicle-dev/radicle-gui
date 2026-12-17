@@ -510,8 +510,13 @@
   }
   .update-badge {
     margin-left: auto;
-    font: var(--txt-body-s-regular);
-    color: var(--color-text-tertiary);
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0.125rem 0.375rem;
+    border-radius: var(--border-radius-sm);
+    font: var(--txt-body-s-medium);
+    background-color: var(--color-surface-brand-subtle);
+    color: var(--color-text-brand);
   }
   .guide-item {
     position: relative;

@@ -134,6 +134,11 @@
     font: var(--txt-body-m-regular);
     color: var(--color-text-tertiary);
   }
+  .update-link,
+  .update-link :global(.icon) {
+    font: var(--txt-body-m-medium);
+    color: var(--color-text-brand);
+  }
 </style>
 
 <div class="modal">
@@ -330,9 +335,12 @@
         Version {updateChecker.currentVersion}
       </span>
       {#if updateChecker.newVersion}
-        · <ExternalLink href="https://radicle.dev/desktop">
-          Update to {updateChecker.newVersion}
-        </ExternalLink>
+        ·
+        <span class="update-link">
+          <ExternalLink href="https://radicle.dev/desktop">
+            Update to {updateChecker.newVersion}
+          </ExternalLink>
+        </span>
       {:else if updateChecker.upToDate}
         · Up to date
       {/if}
