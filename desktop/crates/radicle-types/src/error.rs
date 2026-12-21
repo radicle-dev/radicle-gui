@@ -19,6 +19,22 @@ pub enum Error {
     #[error("radicle is not installed")]
     RadicleNotInstalled,
 
+    /// Deleting the repository could lose the user's own data.
+    #[error("this repository holds your own data, so it won't be deleted")]
+    LocalDataInRepo,
+
+    /// The node must run for this.
+    #[error("the node is not running")]
+    NodeNotRunning,
+
+    /// No seed is known to have the repository.
+    #[error("no seed is known to have this repository")]
+    NoSeeds,
+
+    /// Whose changes to the object can't be verified couldn't be determined.
+    #[error("can't check the changes of this object: {0}")]
+    Unverifiable(String),
+
     /// Missing SSH Agent error.
     #[error("ssh agent not running")]
     AgentNotRunning,
@@ -130,14 +146,6 @@ pub enum Error {
     #[error(transparent)]
     Repository(#[from] radicle::storage::RepositoryError),
 
-    /// Policy store error.
-    #[error(transparent)]
-    PolicyStore(#[from] radicle::node::policy::store::Error),
-
-    /// Cob patch cache error.
-    #[error(transparent)]
-    CachePatch(#[from] radicle::cob::patch::cache::Error),
-
     /// Identity document error.
     #[error(transparent)]
     IdentityDoc(#[from] radicle::storage::IdentityDocError),
@@ -145,6 +153,14 @@ pub enum Error {
     /// The identity document has no project payload.
     #[error("repository has no project payload")]
     MissingProject,
+
+    /// Policy store error.
+    #[error(transparent)]
+    PolicyStore(#[from] radicle::node::policy::store::Error),
+
+    /// Cob patch cache error.
+    #[error(transparent)]
+    CachePatch(#[from] radicle::cob::patch::cache::Error),
 
     /// Diff error.
     #[error(transparent)]

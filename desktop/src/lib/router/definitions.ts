@@ -3,6 +3,8 @@ import type { ActorInfo } from "@bindings/actor/ActorInfo";
 import type { NotificationsByRepo } from "@bindings/cob/inbox/NotificationsByRepo";
 import type { Config } from "@bindings/config/Config";
 import type { RepoSummary } from "@bindings/repo/RepoSummary";
+import type { UnloadableRepo } from "@bindings/repo/UnloadableRepo";
+import type { UnloadableRepoSummary } from "@bindings/repo/UnloadableRepoSummary";
 
 import {
   loadBoard,
@@ -46,11 +48,17 @@ interface ProfileRoute {
   tab: ProfileTab;
 }
 
+export interface UnloadableRepoRoute {
+  resource: "unloadableRepo";
+  rid: string;
+}
+
 export interface SidebarData {
   config: Config;
   repos: RepoSummary[];
   notificationCount: number;
   seededNotReplicated: string[];
+  unloadable: UnloadableRepoSummary[];
   actor: ActorInfo | null;
   /** Why the actor could not be loaded, with the backend's error code. */
   actorError?: { code: string; message: string };
@@ -74,14 +82,30 @@ export interface LoadedProfileRoute {
   params: { sidebarData: SidebarData; tab: ProfileTab };
 }
 
+export interface LoadedUnloadableRepoRoute {
+  resource: "unloadableRepo";
+  params: {
+    sidebarData: SidebarData;
+    rid: string;
+    /** `null` once the repository loads. */
+    repo: UnloadableRepo | null;
+  };
+}
+
 export type Route =
-  BootingRoute | RepoRoute | InboxRoute | GuideRoute | ProfileRoute;
+  | BootingRoute
+  | RepoRoute
+  | InboxRoute
+  | GuideRoute
+  | ProfileRoute
+  | UnloadableRepoRoute;
 export type LoadedRoute =
   | BootingRoute
   | LoadedRepoRoute
   | LoadedInboxRoute
   | LoadedGuideRoute
-  | LoadedProfileRoute;
+  | LoadedProfileRoute
+  | LoadedUnloadableRepoRoute;
 
 export function isLoadedRepoRoute(
   route: LoadedRoute,
@@ -113,6 +137,7 @@ export async function loadSidebarData(): Promise<SidebarData> {
     repos: projectsOf(list.repos, labs.actorRepos),
     notificationCount,
     seededNotReplicated: list.seededNotReplicated,
+    unloadable: list.unloadable,
     ...lookup,
   };
 }
@@ -145,6 +170,19 @@ export async function loadProfile(
   return { resource: "profile", params: { sidebarData, tab: route.tab } };
 }
 
+export async function loadUnloadableRepo(
+  route: UnloadableRepoRoute,
+): Promise<LoadedUnloadableRepoRoute> {
+  const [sidebarData, repo] = await Promise.all([
+    loadSidebarData(),
+    invoke<UnloadableRepo | null>("unloadable_repo", { rid: route.rid }),
+  ]);
+  return {
+    resource: "unloadableRepo",
+    params: { sidebarData, rid: route.rid, repo },
+  };
+}
+
 export async function loadInbox(): Promise<LoadedInboxRoute> {
   markLoading(queryClient, keys.notificationList());
   const [sidebarData, notificationsByRepo] = await Promise.all([
@@ -173,6 +211,8 @@ export async function loadRoute(
     return loadBoard(route);
   } else if (route.resource === "profile") {
     return loadProfile(route);
+  } else if (route.resource === "unloadableRepo") {
+    return loadUnloadableRepo(route);
   } else if (route.resource === "repo.home") {
     return loadRepoHome(route);
   } else if (route.resource === "repo.commits") {

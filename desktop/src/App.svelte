@@ -57,6 +57,7 @@
   import RepoCommit from "@app/views/repo/RepoCommit.svelte";
   import RepoCommits from "@app/views/repo/RepoCommits.svelte";
   import RepoHome from "@app/views/repo/RepoHome.svelte";
+  import UnloadableRepoView from "@app/views/UnloadableRepo.svelte";
 
   import Command from "./components/Command.svelte";
   import ExternalLink from "./components/ExternalLink.svelte";
@@ -286,6 +287,12 @@
         <Board {...$activeRouteStore.params} />
       {:else if $activeRouteStore.resource === "profile"}
         <ProfileView {...$activeRouteStore.params} />
+      {:else if $activeRouteStore.resource === "unloadableRepo"}
+        {#key $activeRouteStore.params.rid}
+          <UnloadableRepoView
+            rid={$activeRouteStore.params.rid}
+            repo={$activeRouteStore.params.repo} />
+        {/key}
       {:else if $activeRouteStore.resource === "repo.home"}
         <RepoHome {...$activeRouteStore.params} />
       {:else if $activeRouteStore.resource === "repo.commits"}

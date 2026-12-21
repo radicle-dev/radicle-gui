@@ -68,6 +68,8 @@ const outsideCache = [
   "search_aliases",
   "seeded_artifacts",
   "seeded_not_replicated",
+  "unloadable_repo",
+  "unloadable_repos",
   "version",
   // App and node state
   "authenticate",

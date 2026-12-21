@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { RepoSummary } from "@bindings/repo/RepoSummary";
+  import type { UnloadableRepoSummary } from "@bindings/repo/UnloadableRepoSummary";
 
   import { array, boolean, string } from "zod";
 
@@ -101,6 +102,7 @@
   interface Props {
     initialRepos: RepoSummary[];
     initialSeededNotReplicated: string[];
+    initialUnloadable: UnloadableRepoSummary[];
     activeRepo?: RepoInfo;
     config: Config;
   }
@@ -108,6 +110,7 @@
   const {
     initialRepos,
     initialSeededNotReplicated,
+    initialUnloadable,
     activeRepo = undefined,
     config,
   }: Props = $props();
@@ -123,6 +126,9 @@
   const seededNotReplicated: string[] = $derived(
     repoListQuery.current.data?.seededNotReplicated ??
       initialSeededNotReplicated,
+  );
+  const unloadable: UnloadableRepoSummary[] = $derived(
+    repoListQuery.current.data?.unloadable ?? initialUnloadable,
   );
   let filterInputElement: HTMLInputElement | undefined = $state(undefined);
 
@@ -179,6 +185,27 @@
     contextMenu = undefined;
   }
 
+  let unloadableMenu = $state<
+    | {
+        x: number;
+        y: number;
+        repo: UnloadableRepoSummary;
+        target: HTMLElement;
+      }
+    | undefined
+  >(undefined);
+
+  function openUnloadableMenu(event: MouseEvent, repo: UnloadableRepoSummary) {
+    event.preventDefault();
+    event.stopPropagation();
+    unloadableMenu = {
+      x: event.clientX,
+      y: event.clientY,
+      repo,
+      target: event.currentTarget as HTMLElement,
+    };
+  }
+
   $effect(() => {
     if (filterOpen && filterInputElement) {
       filterInputElement.focus({ preventScroll: true });
@@ -227,6 +254,12 @@
 
   const fetchingExpanded = useLocalStorage(
     "sidebarFetchingExpanded",
+    boolean(),
+    true,
+    !window.localStorage,
+  );
+  const unloadableExpanded = useLocalStorage(
+    "sidebarUnloadableExpanded",
     boolean(),
     true,
     !window.localStorage,
@@ -425,6 +458,29 @@
 
   // Unseeding drops the seeding policy and removes the repo from this list, so
   // it goes through a confirmation rather than firing straight off a menu item.
+  function confirmUnseedUnloadable(repo: UnloadableRepoSummary) {
+    show({
+      component: ConfirmUnseed,
+      props: {
+        name: repo.name ?? formatRepositoryId(repo.rid),
+        rid: repo.rid,
+        localChanges: repo.localData,
+        async confirm(clean: boolean) {
+          try {
+            await stopSeeding(repo.rid, clean);
+          } finally {
+            await reloadRepos().catch(error =>
+              console.error("Reloading repos failed", error),
+            );
+            if (isUnloadable(repo.rid)) {
+              await router.push({ resource: "inbox" });
+            }
+          }
+        },
+      },
+    });
+  }
+
   function confirmUnseed(repo: RepoSummary) {
     show({
       component: ConfirmUnseed,
@@ -496,6 +552,13 @@
       parts.push(`${count} open`);
     }
     return parts.join(" · ");
+  }
+
+  function isUnloadable(rid: string): boolean {
+    return (
+      $activeRoute.resource === "unloadableRepo" &&
+      $activeRoute.params.rid === rid
+    );
   }
 
   function isRepoHome(rid: string): boolean {
@@ -713,6 +776,20 @@
     height: 1rem;
     flex-shrink: 0;
     border: 1px solid var(--color-border-subtle);
+  }
+  .unloadable-section .section-header {
+    padding-top: 0;
+  }
+  .unloadable-section .section-header-label {
+    min-height: 2rem;
+  }
+  .unloadable-section.before-pinned {
+    margin-bottom: 1rem;
+  }
+  .unloadable-icon {
+    display: flex;
+    flex-shrink: 0;
+    color: var(--color-feedback-warning-text);
   }
   .pending-item .remove-icon {
     display: none;
@@ -973,6 +1050,69 @@
       {/each}
     </div>
   {/if}
+{/if}
+
+{#if unloadable.length > 0 && !sidebarCollapsed.value}
+  <div class="unloadable-section" class:before-pinned={pinnedRepos.length > 0}>
+    <div
+      class="section-header"
+      onclick={() => (unloadableExpanded.value = !unloadableExpanded.value)}
+      role="button"
+      tabindex="0"
+      onkeydown={e => {
+        if (e.key === "Enter" || e.key === " ") {
+          unloadableExpanded.value = !unloadableExpanded.value;
+        }
+      }}>
+      <span class="section-header-label">
+        <span class="icon repo-icon">
+          <span class="icon-stack">
+            <span class="icon-default"><Icon name="warning" /></span>
+            <span class="icon-hover">
+              <Icon
+                name={unloadableExpanded.value
+                  ? "collapse-vertical"
+                  : "expand-vertical"} />
+            </span>
+          </span>
+        </span>
+        <span class="label txt-overflow">Can't load</span>
+        {#if unloadable.length > 1}
+          <span
+            class="global-counter-badge"
+            in:scale={{ duration: motion(200), easing: backOut, start: 0 }}
+            out:fade={{ duration: motion(200) }}>
+            {unloadable.length}
+          </span>
+        {/if}
+      </span>
+    </div>
+
+    {#if unloadableExpanded.value}
+      <div
+        style:display="flex"
+        style:flex-direction="column"
+        style:gap="0.25rem"
+        transition:slide|local={{ duration: motion(ANIMATION_DURATION_MS) }}>
+        {#each unloadable as repo (repo.rid)}
+          <a
+            class="nav-item"
+            class:active={isUnloadable(repo.rid)}
+            title="Can't load {repo.rid}"
+            oncontextmenu={e => openUnloadableMenu(e, repo)}
+            href={router.routeToPath({
+              resource: "unloadableRepo",
+              rid: repo.rid,
+            })}>
+            <span class="unloadable-icon"><Icon name="warning" /></span>
+            <span class="txt-overflow">
+              {repo.name ?? formatRepositoryId(repo.rid)}
+            </span>
+          </a>
+        {/each}
+      </div>
+    {/if}
+  </div>
 {/if}
 
 <div
@@ -1348,5 +1488,30 @@
         Start seeding
       </button>
     {/if}
+  </ContextMenu>
+{/if}
+
+{#if unloadableMenu}
+  {@const repo = unloadableMenu.repo}
+  <ContextMenu
+    x={unloadableMenu.x}
+    y={unloadableMenu.y}
+    target={unloadableMenu.target}
+    onclose={() => (unloadableMenu = undefined)}>
+    <button
+      class="menu-item"
+      role="menuitem"
+      onclick={() => writeToClipboard(repo.rid)}>
+      <Icon name="copy" />
+      Copy RID
+    </button>
+    <div class="menu-separator"></div>
+    <button
+      class="menu-item"
+      role="menuitem"
+      onclick={() => confirmUnseedUnloadable(repo)}>
+      <Icon name="seed" />
+      Unseed
+    </button>
   </ContextMenu>
 {/if}

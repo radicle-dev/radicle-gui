@@ -1132,7 +1132,9 @@ pub trait Repo: Profile {
         // `rad seed`, without holding up the caller.
         let local = profile.public_key;
         let preferred = profile.config.preferred_seeds.clone();
-        std::thread::spawn(move || fetch_from_seeds(node, rid, local, preferred));
+        std::thread::spawn(move || {
+            fetch_from_seeds(node, rid, local, preferred, || true);
+        });
 
         Ok(())
     }
@@ -1144,27 +1146,112 @@ pub trait Repo: Profile {
         let entries = policies
             .seed_policies()?
             .filter_map(Result::ok)
-            .filter(|policy| !storage.contains(&policy.rid).unwrap_or(false))
+            // `contains` only fails for a repository that is in storage but
+            // doesn't load, which isn't waiting for a fetch.
+            .filter(|policy| !storage.contains(&policy.rid).unwrap_or(true))
             .map(|policy| policy.rid)
             .collect::<Vec<_>>();
 
         Ok(entries)
     }
+
+    fn unloadable_repos(&self) -> Result<Vec<crate::unloadable::UnloadableRepoSummary>, Error> {
+        let profile = self.profile();
+        let policies = profile.policies()?;
+        Ok(crate::unloadable::list(&profile.storage)?
+            .into_iter()
+            // One holding our own data stays listed after unseeding, as
+            // nothing else in the app leads to it.
+            .filter(|repo| repo.local_data || policies.is_seeding(&repo.rid).unwrap_or(true))
+            .collect())
+    }
+
+    fn unloadable_repo(
+        &self,
+        rid: identity::RepoId,
+    ) -> Result<Option<crate::unloadable::UnloadableRepo>, Error> {
+        let profile = self.profile();
+        crate::unloadable::diagnose(
+            &profile.storage,
+            rid,
+            &profile.aliases(),
+            &profile.public_key,
+        )
+    }
+
+    /// Fetch `rid` from one seed after another until its identity loads.
+    /// Returns what is still missing, or `None` once it loads.
+    fn fetch_unloadable_repo(
+        &self,
+        rid: identity::RepoId,
+    ) -> Result<crate::unloadable::FetchOutcome, Error> {
+        use radicle::node::Handle as _;
+
+        let profile = self.profile();
+        let node = radicle::Node::new(profile.home().socket_from_env());
+        if !node.is_running() {
+            return Err(Error::NodeNotRunning);
+        }
+        let storage = &profile.storage;
+        let reached = fetch_from_seeds(node, rid, profile.public_key, Vec::new(), || {
+            storage
+                .repository(rid)
+                .is_ok_and(|repo| repo.identity_doc().is_ok())
+        });
+        Ok(crate::unloadable::FetchOutcome {
+            repo: self.unloadable_repo(rid)?,
+            reached,
+        })
+    }
+
+    /// Delete the local copy of `rid` and clone it again. Refuses if the
+    /// copy holds the user's own namespace, which may exist nowhere else, or
+    /// if nothing could fetch it again.
+    fn reclone_unloadable_repo(&self, rid: identity::RepoId) -> Result<(), Error> {
+        use radicle::node::Handle as _;
+
+        let profile = self.profile();
+        if self.unloadable_repo(rid)?.is_none() {
+            return Ok(());
+        }
+        let repo = profile.storage.repository(rid)?;
+        if crate::unloadable::holds_namespace(&repo, &profile.public_key) {
+            return Err(Error::LocalDataInRepo);
+        }
+        let mut node = radicle::Node::new(profile.home().socket_from_env());
+        if !node.is_running() {
+            return Err(Error::NodeNotRunning);
+        }
+        // Preferred seeds aren't enough: a private repository, or one only on
+        // peers we haven't heard from, would never arrive again.
+        let known = node
+            .seeds_for(rid, [profile.public_key])
+            .is_ok_and(|seeds| seeds.iter().next().is_some());
+        if !known {
+            return Err(Error::NoSeeds);
+        }
+        repo.remove()?;
+        self.seed(rid)
+    }
 }
 
 const SEED_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(9);
 
-// Fetches `rid` from the first seed that has it, connecting to it if needed.
+/// Seeds to dial before giving up. Each dial holds an outbound slot until it
+/// times out, so dialing every known seed exhausts the node's limit.
+const MAX_SEEDS_DIALED: usize = 8;
+
 fn fetch_from_seeds(
     mut node: radicle::Node,
     rid: identity::RepoId,
     local: radicle::crypto::PublicKey,
     preferred: Vec<node::config::ConnectAddress>,
-) {
+    done: impl Fn() -> bool,
+) -> bool {
     use radicle::node::Handle as _;
 
     if !node.is_running() {
-        return;
+        return false;
     }
     let (connected, disconnected) = match node.seeds_for(rid, [local]) {
         Ok(seeds) => seeds.partition(),
@@ -1182,11 +1269,17 @@ fn fetch_from_seeds(
         .filter_map(|seed| Some((seed.nid, seed.addrs.into_iter().next()?.addr)))
         .collect();
     let candidates = seed_candidates(&connected, preferred, disconnected, local);
+    let mut dialed = 0;
+    let mut fetched = false;
 
     for (nid, addr) in candidates {
         if let Some(addr) = addr
             && !connected.contains(&nid)
         {
+            if dialed == MAX_SEEDS_DIALED {
+                break;
+            }
+            dialed += 1;
             let opts = node::ConnectOptions {
                 persistent: false,
                 timeout: SEED_FETCH_TIMEOUT,
@@ -1204,12 +1297,20 @@ fn fetch_from_seeds(
             }
         }
         match node.fetch(rid, nid, SEED_FETCH_TIMEOUT, None) {
-            Ok(result) if result.is_success() => return,
+            Ok(result) if result.is_success() => {
+                fetched = true;
+                if done() {
+                    return true;
+                }
+            }
             Ok(result) => log::warn!("Fetching {rid} from {nid} failed: {result:?}"),
             Err(err) => log::warn!("Fetching {rid} from {nid} failed: {err}"),
         }
     }
-    log::warn!("No seed had {rid} to fetch");
+    if !fetched {
+        log::warn!("No seed had {rid} to fetch");
+    }
+    fetched
 }
 
 // Connected seeds come first, as they answer fastest. A repo nobody has

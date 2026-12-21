@@ -32,6 +32,7 @@ pub mod repo;
 pub mod source;
 pub mod test;
 pub mod traits;
+pub mod unloadable;
 
 #[derive(Clone)]
 pub struct AppState {

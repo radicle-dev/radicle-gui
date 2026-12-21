@@ -9,9 +9,10 @@
     name: string;
     rid: string;
     confirm: (clean: boolean) => Promise<void>;
+    localChanges?: boolean;
   }
 
-  const { name, rid, confirm }: Props = $props();
+  const { name, rid, confirm, localChanges = false }: Props = $props();
 
   let clean = $state(false);
 </script>
@@ -98,9 +99,16 @@
             there is nothing signed, and it is deleted outright.
           </span>
         {/if}
-        <Checkbox bind:checked={clean} disabled={working}>
-          Delete the files from local storage
-        </Checkbox>
+        {#if localChanges}
+          <span>
+            It holds changes you made, so the files stay on disk until it can be
+            loaded again.
+          </span>
+        {:else}
+          <Checkbox bind:checked={clean} disabled={working}>
+            Delete the files from local storage
+          </Checkbox>
+        {/if}
       </div>
     </div>
   {/snippet}

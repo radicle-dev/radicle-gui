@@ -58,6 +58,8 @@ export const mappedWrites = [
   "seed",
   "unseed",
   "clean",
+  "fetch_unloadable_repo",
+  "reclone_unloadable_repo",
   "clear_notifications",
   "create_actor",
   ...actorWrites,
@@ -131,6 +133,10 @@ export function writtenKeys(
       return typeof rid === "string" ? [keys.repoInfo(rid), keys.repos()] : [];
     // Cleaning removes other peers' refs, which can change anything shown.
     case "clean":
+      return typeof rid === "string" ? [keys.repo(rid), keys.repos()] : [];
+    // A repository whose identity now loads joins the repository list.
+    case "fetch_unloadable_repo":
+    case "reclone_unloadable_repo":
       return typeof rid === "string" ? [keys.repo(rid), keys.repos()] : [];
     case "clear_notifications":
       return [keys.notifications()];

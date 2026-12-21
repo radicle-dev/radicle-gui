@@ -6,9 +6,24 @@
   interface Props {
     noun: string;
     onDelete: () => Promise<void>;
+    label?: string;
+    question?: string;
+    note?: string;
+    toggleVariant?: "naked" | "secondary";
+    placement?: "bottom-start" | "bottom-end";
+    disabled?: boolean;
   }
 
-  const { noun, onDelete }: Props = $props();
+  const {
+    noun,
+    onDelete,
+    label = "Delete",
+    question = `Delete this ${noun} from your node?`,
+    note = `Only your copy is removed. You won't be able to restore it here, and peers who have already replicated the ${noun} keep theirs.`,
+    toggleVariant = "naked",
+    placement = "bottom-end",
+    disabled = false,
+  }: Props = $props();
 
   let expanded = $state(false);
   let deleting = $state(false);
@@ -76,25 +91,26 @@
   }
 </style>
 
-<Popover popoverPadding="0" placement="bottom-end" bind:expanded>
+<Popover popoverPadding="0" {placement} bind:expanded>
   {#snippet toggle(onclick)}
     <Button
-      variant="naked"
+      variant={toggleVariant}
       {onclick}
+      {disabled}
       active={expanded}
       title={`Delete ${noun} from your node`}>
       <Icon name="trash" />
-      <span class="global-hide-on-medium-desktop-down">Delete</span>
+      <span
+        class:global-hide-on-medium-desktop-down={toggleVariant === "naked"}>
+        {label}
+      </span>
     </Button>
   {/snippet}
   {#snippet popover()}
     <div class="confirm-delete">
       <div class="confirm-delete-text">
-        <div class="txt-body-m-medium">Delete this {noun} from your node?</div>
-        <div class="confirm-delete-note txt-body-m-regular">
-          Only your copy is removed. You won't be able to restore it here, and
-          peers who have already replicated the {noun} keep theirs.
-        </div>
+        <div class="txt-body-m-medium">{question}</div>
+        <div class="confirm-delete-note txt-body-m-regular">{note}</div>
       </div>
       <div class="confirm-delete-actions">
         <Button variant="outline" disabled={deleting} onclick={closeFocused}>
@@ -106,7 +122,7 @@
           disabled={deleting}
           onclick={confirm}>
           <Icon name="trash" />
-          {deleting ? "Deleting…" : "Delete"}
+          {deleting ? "Deleting…" : label}
         </button>
       </div>
     </div>

@@ -243,6 +243,16 @@ pub fn router(shared: Shared) -> Router {
             "/seeded_not_replicated",
             post(seeded_not_replicated_handler),
         )
+        .route("/unloadable_repos", post(unloadable_repos_handler))
+        .route("/unloadable_repo", post(unloadable_repo_handler))
+        .route(
+            "/fetch_unloadable_repo",
+            post(fetch_unloadable_repo_handler),
+        )
+        .route(
+            "/reclone_unloadable_repo",
+            post(reclone_unloadable_repo_handler),
+        )
         .route("/repo_by_id", post(repo_handler))
         .route("/list_repo_refs", post(list_repo_refs_handler))
         .route("/list_canonical_tags", post(list_canonical_tags_handler))
@@ -457,6 +467,35 @@ async fn list_repos_summary_handler(
 async fn seeded_not_replicated_handler(Ctx(ctx): Ctx) -> impl IntoResponse {
     let rids = ctx.seeded_not_replicated()?;
     Ok::<_, Error>(Json(rids))
+}
+
+async fn unloadable_repos_handler(Ctx(ctx): Ctx) -> impl IntoResponse {
+    let rids = ctx.unloadable_repos()?;
+    Ok::<_, Error>(Json(rids))
+}
+
+async fn unloadable_repo_handler(
+    Ctx(ctx): Ctx,
+    Json(RepoBody { rid }): Json<RepoBody>,
+) -> impl IntoResponse {
+    let repo = ctx.unloadable_repo(rid)?;
+    Ok::<_, Error>(Json(repo))
+}
+
+async fn fetch_unloadable_repo_handler(
+    Ctx(ctx): Ctx,
+    Json(RepoBody { rid }): Json<RepoBody>,
+) -> impl IntoResponse {
+    let outcome = ctx.fetch_unloadable_repo(rid)?;
+    Ok::<_, Error>(Json(outcome))
+}
+
+async fn reclone_unloadable_repo_handler(
+    Ctx(ctx): Ctx,
+    Json(RepoBody { rid }): Json<RepoBody>,
+) -> impl IntoResponse {
+    ctx.reclone_unloadable_repo(rid)?;
+    Ok::<_, Error>(Json(()))
 }
 
 async fn seed_handler(Ctx(ctx): Ctx, Json(RepoBody { rid }): Json<RepoBody>) -> impl IntoResponse {

@@ -213,6 +213,15 @@ function guideUrlToRoute(url: URL): { resource: "guide" } | undefined {
   }
 }
 
+function unloadableRepoUrlToRoute(
+  segments: string[],
+): { resource: "unloadableRepo"; rid: string } | undefined {
+  const rid = segments[0];
+  if (rid && segments.length === 1) {
+    return { resource: "unloadableRepo", rid };
+  }
+}
+
 function profileUrlToRoute(url: URL): Route | undefined {
   if (url.pathname === "/profile") {
     const tab = url.searchParams.get("tab");
@@ -247,6 +256,9 @@ function urlToRoute(url: URL): Route | null {
     case "repos": {
       return repoUrlToRoute(segments, url.searchParams);
     }
+    case "unloadable": {
+      return unloadableRepoUrlToRoute(segments) ?? null;
+    }
     default: {
       return null;
     }
@@ -260,6 +272,8 @@ export function routeToPath(route: Route): string {
     return "/guide";
   } else if (route.resource === "profile") {
     return `/profile?tab=${route.tab}`;
+  } else if (route.resource === "unloadableRepo") {
+    return `/unloadable/${route.rid}`;
   } else if (
     route.resource === "repo.board" ||
     route.resource === "repo.home" ||

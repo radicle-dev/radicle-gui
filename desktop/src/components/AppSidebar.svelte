@@ -677,6 +677,7 @@
             <SidebarRepoList
               initialRepos={sidebarData.repos}
               initialSeededNotReplicated={sidebarData.seededNotReplicated}
+              initialUnloadable={sidebarData.unloadable}
               config={sidebarData.config}
               {activeRepo} />
           </div>

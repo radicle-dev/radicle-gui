@@ -13,6 +13,7 @@ import type { BranchState } from "@bindings/repo/BranchState";
 import type { Job } from "@bindings/repo/Job";
 import type { RepoInfo } from "@bindings/repo/RepoInfo";
 import type { RepoSummary } from "@bindings/repo/RepoSummary";
+import type { UnloadableRepoSummary } from "@bindings/repo/UnloadableRepoSummary";
 import type { Key } from "@radicle-gui/core/keys";
 import type { QueryOptions } from "@radicle-gui/ui/lib/query.svelte";
 
@@ -26,17 +27,27 @@ import { queryClient } from "@app/lib/query";
 export interface RepoList {
   repos: RepoSummary[];
   seededNotReplicated: string[];
+  /** Repositories in storage whose identity doesn't load. */
+  unloadable: UnloadableRepoSummary[];
 }
 
 export function repoList(scope: string): QueryOptions<RepoList> {
   return {
     queryKey: keys.repoList(scope),
     queryFn: async () => {
-      const [repos, seededNotReplicated] = await Promise.all([
+      const [repos, seededNotReplicated, unloadable] = await Promise.all([
         invoke<RepoSummary[]>("list_repos_summary", { show: scope }),
         invoke<string[]>("seeded_not_replicated"),
+        // Listing them is extra; the repositories that load still show.
+        invoke<UnloadableRepoSummary[]>("unloadable_repos").catch(error => {
+          console.error(
+            "Listing repositories that can't be loaded failed",
+            error,
+          );
+          return [];
+        }),
       ]);
-      return { repos, seededNotReplicated };
+      return { repos, seededNotReplicated, unloadable };
     },
   };
 }

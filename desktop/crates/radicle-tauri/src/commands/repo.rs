@@ -215,3 +215,34 @@ pub fn clean(ctx: tauri::State<'_, AppState>, rid: RepoId) -> Result<(), Error> 
 pub async fn seeded_not_replicated(ctx: tauri::State<'_, AppState>) -> Result<Vec<RepoId>, Error> {
     ctx.seeded_not_replicated()
 }
+
+#[tauri::command]
+pub async fn unloadable_repos(
+    ctx: tauri::State<'_, AppState>,
+) -> Result<Vec<types::unloadable::UnloadableRepoSummary>, Error> {
+    blocking(ctx, move |ctx| ctx.unloadable_repos()).await
+}
+
+#[tauri::command]
+pub async fn unloadable_repo(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+) -> Result<Option<types::unloadable::UnloadableRepo>, Error> {
+    blocking(ctx, move |ctx| ctx.unloadable_repo(rid)).await
+}
+
+#[tauri::command]
+pub async fn fetch_unloadable_repo(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+) -> Result<types::unloadable::FetchOutcome, Error> {
+    blocking(ctx, move |ctx| ctx.fetch_unloadable_repo(rid)).await
+}
+
+#[tauri::command]
+pub async fn reclone_unloadable_repo(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+) -> Result<(), Error> {
+    blocking(ctx, move |ctx| ctx.reclone_unloadable_repo(rid)).await
+}
