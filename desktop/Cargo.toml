@@ -4,7 +4,7 @@ resolver = "2"
 
 [patch.crates-io.radicle-job]
 git = "https://seed.radicle.dev/z2UcCU1LgMshWvXj6hXSDDrwB8q8M"
-rev = "2e6c3150b7c5e22663285ee81f0ee1d66726bc2a"
+rev = "refs/namespaces/z6MkwPUeUS2fJMfc2HZN1RQTQcTTuhw4HhPySB8JeUg2mVvx/refs/heads/patches/2f43a4ac4d291d799a9e59c3bb45b803f0594db5"
 
 [workspace.package]
 edition = "2024"

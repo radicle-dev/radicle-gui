@@ -1,4 +1,5 @@
 use radicle::identity;
+use radicle::identity::doc::GetPayload as _;
 use radicle::issue::cache::Issues;
 use radicle::node;
 use radicle::patch::cache::Patches;
@@ -54,8 +55,8 @@ pub trait Inbox: Profile {
 
             let name = match repo.identity_doc() {
                 Ok(identity::DocAt { doc, .. }) => match doc.project() {
-                    Ok(project) => project.name().to_string(),
-                    Err(_) => format!("Unknown project in {}", repo_id),
+                    Some(Ok(project)) => project.name().to_string(),
+                    _ => format!("Unknown project in {}", repo_id),
                 },
                 Err(_) => format!("Unknown project in {}", repo_id),
             };

@@ -170,6 +170,8 @@ pub enum Error {
     #[error(transparent)]
     Doc(#[from] radicle::identity::DocError),
     #[error(transparent)]
+    IdentityDoc(#[from] radicle::storage::IdentityDocError),
+    #[error(transparent)]
     Op(#[from] cob::op::OpEncodingError),
     #[error(transparent)]
     Store(#[from] store::Error),
@@ -240,7 +242,9 @@ impl Memo {
     fn doc<R: ReadRepository>(&mut self, head: Oid, repo: &R) -> Option<Rc<DocAt>> {
         self.docs
             .entry(head)
-            .or_insert_with(|| match repo.identity_doc_at(head) {
+            // Authorized by the nearest accepted revision, as heartwood does
+            // for issues and patches.
+            .or_insert_with(|| match repo.nearest_identity_doc_at(head) {
                 Ok(doc) => Some(Rc::new(doc)),
                 Err(e) => {
                     log::warn!(target: "board", "Ignoring operations with identity {head} that doesn't load: {e}");
@@ -714,7 +718,7 @@ fn tips<R: AsRef<Repository>>(repo: &R) -> Result<BTreeMap<BoardId, Vec<Oid>>, s
 
 #[cfg(feature = "sqlite")]
 fn tips_of<R: ReadRepository>(repo: &R, id: &BoardId) -> Result<Vec<Oid>, store::Error> {
-    let pattern = radicle::git::refs::storage::cobs(&TYPENAME, id);
+    let pattern = radicle::git::refs::storage::cob(&TYPENAME, id);
     let refs = repo.references_glob(&pattern).map_err(store::Error::Git)?;
 
     Ok(refs.into_iter().map(|(_, oid)| oid).collect())

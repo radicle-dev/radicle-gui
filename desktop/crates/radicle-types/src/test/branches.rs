@@ -82,7 +82,7 @@ impl Fixture {
             doc.threshold = threshold;
             if let Some(rules) = rules {
                 doc.payload.insert(
-                    PayloadId::canonical_refs(),
+                    PayloadId::canonical_refs().clone(),
                     serde_json::json!({ "rules": rules }).into(),
                 );
             }
@@ -138,7 +138,8 @@ impl Fixture {
                     git2::FileMode::Blob,
                 ),
                 None => update.remove(path),
-            };
+            }
+            .unwrap();
         }
         let tree = raw
             .find_tree(update.create_updated(raw, &baseline).unwrap())

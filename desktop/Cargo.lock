@@ -2516,14 +2516,13 @@ dependencies = [
 
 [[package]]
 name = "git2"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddddbf932745a6be37109b6112d3ee09696106f848449069d3a57bba937ab82e"
+checksum = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150"
 dependencies = [
  "bitflags 2.13.1",
  "libc",
  "libgit2-sys",
- "log",
 ]
 
 [[package]]
@@ -3205,7 +3204,7 @@ dependencies = [
  "jni-sys 0.3.1",
  "log",
  "thiserror 1.0.69",
- "walkdir",
+ "walkdir 2.5.0",
  "windows-sys 0.45.0",
 ]
 
@@ -3341,9 +3340,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.186"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libdbus-sys"
@@ -3356,9 +3355,9 @@ dependencies = [
 
 [[package]]
 name = "libgit2-sys"
-version = "0.18.5+1.9.4"
+version = "0.19.0+2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "005d6ae6eac1912906073e069f7db60b1fa98e052a68227824afe3e3a1c59ca2"
+checksum = "0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750"
 dependencies = [
  "cc",
  "libc",
@@ -4007,7 +4006,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.45.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4535,9 +4534,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radicle"
-version = "0.25.1"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc23b44b518df749486358fef29c4375daa47299eeec32b3659781c1bfd207e4"
+checksum = "b123f8ec83823f93f7072a1ee7f941c18d73214e536c1a6f224309218af54f53"
 dependencies = [
  "base64 0.21.7",
  "bytesize",
@@ -4555,15 +4554,19 @@ dependencies = [
  "radicle-cob",
  "radicle-core",
  "radicle-crypto",
+ "radicle-did",
  "radicle-git-metadata",
  "radicle-git-ref-format",
  "radicle-localtime",
  "radicle-oid",
+ "radicle-payload",
+ "radicle-windows",
  "serde",
  "serde-untagged",
  "serde_json",
  "siphasher 1.0.3",
  "sqlite",
+ "sqlite3-src",
  "tempfile",
  "thiserror 2.0.19",
  "uds_windows",
@@ -4572,9 +4575,9 @@ dependencies = [
 
 [[package]]
 name = "radicle-artifact"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e3e3975ddd842b9d741a19616ba422ea7f8a05b06535d270d6a5ce2074a42dc"
+checksum = "41f52de63c322ba63081b27bb98341005abb12f4ec166a9617bddd466e3e088d"
 dependencies = [
  "blake3",
  "cid",
@@ -4595,9 +4598,9 @@ dependencies = [
 
 [[package]]
 name = "radicle-artifact-client"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9baddc41f78e35e7306b0e746fc2bca867394aafcda1f4eb983002bf9d0442cc"
+checksum = "4edf705b61d88e58d453aecbb75776739ff3ac428480a8f9209e1345406b45b0"
 dependencies = [
  "cid",
  "radicle",
@@ -4609,14 +4612,13 @@ dependencies = [
 
 [[package]]
 name = "radicle-artifact-core"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a62268c9322e6cab1667212a410f0e76aeafda79db74103b34a71751b5ba6dd7"
+checksum = "892c2bf08835fcd8e4cdc4f13592983299b09ac5324c14a9d70f908dd516c0aa"
 dependencies = [
  "blake3",
  "cid",
  "dunce",
- "indexmap 2.14.0",
  "iroh-base",
  "multibase",
  "multihash",
@@ -4626,7 +4628,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.19",
  "url",
- "walkdir",
+ "walkdir 3.1.1",
 ]
 
 [[package]]
@@ -4643,9 +4645,9 @@ dependencies = [
 
 [[package]]
 name = "radicle-cob"
-version = "0.21.1"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a6b295464ff130975fc151feb8aef4d6fd22ddd1da2a5a2a561f283c7abd41e"
+checksum = "8079594022d227f434ed75dc062adceea40917a84158fc726b7dc3c94c7a393d"
 dependencies = [
  "fastrand",
  "git2",
@@ -4653,9 +4655,11 @@ dependencies = [
  "nonempty 0.9.0",
  "radicle-crypto",
  "radicle-dag",
+ "radicle-did",
  "radicle-git-metadata",
  "radicle-git-ref-format",
  "radicle-oid",
+ "radicle-payload",
  "serde",
  "serde_json",
  "thiserror 2.0.19",
@@ -4663,9 +4667,9 @@ dependencies = [
 
 [[package]]
 name = "radicle-core"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "077e01c4da810fed233fa67ce87b94fe0dd6ffa03b6640e3b71caa9769a5ec9f"
+checksum = "771c14cd187afdc6d94963aa5c60116db85c84d365277ae558882f51924739af"
 dependencies = [
  "git2",
  "multibase",
@@ -4680,13 +4684,14 @@ dependencies = [
 
 [[package]]
 name = "radicle-crypto"
-version = "0.19.0"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76de6172f3ccae0f489578f4a5da45bc77ff8855ace6352b002d94c0e0783bb5"
+checksum = "f407b9f0849a8248540d6244002f4fea4dae669cd71b3abcff337066dd5c2a5d"
 dependencies = [
  "curve25519-dalek 4.1.3",
  "cyphernet",
  "ed25519-dalek 2.2.0",
+ "getrandom 0.4.3",
  "multibase",
  "qcheck",
  "radicle-git-ref-format",
@@ -4702,28 +4707,37 @@ dependencies = [
 
 [[package]]
 name = "radicle-dag"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb41c7e10ada3a4df960190a96bfb4af56d33ada890f917acc8e3b122b614875"
+checksum = "61c9a489508edaa7e542f6b5dfa66c2f07236ee0a7616bffdb58a198c986167d"
+
+[[package]]
+name = "radicle-did"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69666b5a00fccb4ac6325a1bd73867f93dd29f90bc7604abc774e9bb48b22f38"
 dependencies = [
- "fastrand",
+ "qcheck",
+ "radicle-crypto",
+ "schemars 1.2.1",
+ "serde",
+ "thiserror 2.0.19",
 ]
 
 [[package]]
 name = "radicle-git-metadata"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57755b5dc9d234b11bcfc4863ab3a7574d848686c0984487bd9f5395c00958bf"
+checksum = "b2fc7eb83c6b0b59b5964b50acbc08c9d52554e9807efac337cc0330cc76340f"
 dependencies = [
- "git2",
  "thiserror 2.0.19",
 ]
 
 [[package]]
 name = "radicle-git-ref-format"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cd8067caf7de3c75f2736c24da52081b5fa9f9f2aa6357b8ad8d67ba5411ec6"
+checksum = "6a1324650b2fb6dfe62f72ee5c69ec129066596e368668d95440b1f2ea98803f"
 dependencies = [
  "serde",
  "thiserror 2.0.19",
@@ -4731,8 +4745,8 @@ dependencies = [
 
 [[package]]
 name = "radicle-job"
-version = "0.6.0"
-source = "git+https://seed.radicle.dev/z2UcCU1LgMshWvXj6hXSDDrwB8q8M?rev=2e6c3150b7c5e22663285ee81f0ee1d66726bc2a#2e6c3150b7c5e22663285ee81f0ee1d66726bc2a"
+version = "0.8.0"
+source = "git+https://seed.radicle.dev/z2UcCU1LgMshWvXj6hXSDDrwB8q8M?rev=refs%2Fnamespaces%2Fz6MkwPUeUS2fJMfc2HZN1RQTQcTTuhw4HhPySB8JeUg2mVvx%2Frefs%2Fheads%2Fpatches%2F2f43a4ac4d291d799a9e59c3bb45b803f0594db5#86fa3bd39cc45a8dc91c0a6857706a0b63207ab3"
 dependencies = [
  "chrono",
  "clap",
@@ -4751,18 +4765,18 @@ dependencies = [
 
 [[package]]
 name = "radicle-localtime"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5c36714fd32dc9421f8ed3edf0d1c1a4aa3b5210fddf8eaef40ea90c88fdddd"
+checksum = "e123575c5082704ee548d41aca9555426dc4703349da9d686395777422ea6906"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "radicle-oid"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a0b9a4cbe2b75f8d95a4c887836b909542da704673e708d3b85186a4664400c"
+checksum = "7b55ca161ba6b144e6a059bc4fc9f403f117750407982698b7bf8692f3e1519e"
 dependencies = [
  "git2",
  "qcheck",
@@ -4770,16 +4784,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "radicle-surf"
-version = "0.29.0"
+name = "radicle-payload"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7550a7fd8da4e66a0010c9869b54c654c20575f57d3eed102f70b1f3118ef3c0"
+checksum = "78f28283a6d87c50946cc31caf320bafa5bee6fd92f55331a9e66b0c43f74f91"
+dependencies = [
+ "serde",
+ "serde-untagged",
+ "serde_json",
+ "thiserror 2.0.19",
+]
+
+[[package]]
+name = "radicle-surf"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bf0b883d221279aba5760513e95799d2a265958db7e7fe0dfe15cf57c7b9ddc"
 dependencies = [
  "base64 0.21.7",
  "git2",
- "log",
  "nonempty 0.9.0",
- "radicle-git-metadata",
  "radicle-git-ref-format",
  "radicle-oid",
  "serde",
@@ -4848,6 +4872,16 @@ dependencies = [
  "unicode-normalization",
  "url",
  "which",
+]
+
+[[package]]
+name = "radicle-windows"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "faef25bfa2bddbcb3440afcaa7368a5ebb673555a42101d559974557ff465659"
+dependencies = [
+ "thiserror 2.0.19",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -5714,18 +5748,18 @@ dependencies = [
 
 [[package]]
 name = "sqlite"
-version = "0.37.0"
+version = "0.37.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f66e9c01a11936154f3910dbba732c01f8b591543bc4d6672bddee79fd9c4783"
+checksum = "8476345c13758cba61c217dab46663ebf75fd90db694cf6648c390e0c7d004b8"
 dependencies = [
  "sqlite3-sys",
 ]
 
 [[package]]
 name = "sqlite3-src"
-version = "0.7.0"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5b6d3c860886b0a33e69e421796a5f4a27f23597a182c2450f6d7ace5103120"
+checksum = "39583a118028ccf3dffd3788b9de139db207046b8aa52788e706eb9718307892"
 dependencies = [
  "cc",
  "pkg-config",
@@ -5733,9 +5767,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite3-sys"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7781d97adc13a1d5081127a9ee29afad8427f3757bd984daf814d8265267039"
+checksum = "14dbf3ab4cbad14cc5516d2f9cb2d5941938eb12a33dc16fbbb8fa6919da748a"
 dependencies = [
  "sqlite3-src",
 ]
@@ -6222,7 +6256,7 @@ dependencies = [
  "tauri-codegen",
  "tauri-utils",
  "tauri-winres",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -6249,7 +6283,7 @@ dependencies = [
  "time",
  "url",
  "uuid",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -6279,7 +6313,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri-utils",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -6523,7 +6557,7 @@ dependencies = [
  "url",
  "urlpattern",
  "uuid",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -7270,6 +7304,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "want"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7620,11 +7666,23 @@ version = "0.61.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9babd3a767a4c1aef6900409f85f5d53ce2544ccdfaa86dad48c91782c6d6893"
 dependencies = [
- "windows-collections",
+ "windows-collections 0.2.0",
  "windows-core 0.61.2",
- "windows-future",
+ "windows-future 0.2.1",
  "windows-link 0.1.3",
- "windows-numerics",
+ "windows-numerics 0.2.0",
+]
+
+[[package]]
+name = "windows"
+version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+dependencies = [
+ "windows-collections 0.3.2",
+ "windows-core 0.62.2",
+ "windows-future 0.3.2",
+ "windows-numerics 0.3.1",
 ]
 
 [[package]]
@@ -7634,6 +7692,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3beeceb5e5cfd9eb1d76b381630e82c4241ccd0d27f1a39ed41b2760b255c5e8"
 dependencies = [
  "windows-core 0.61.2",
+]
+
+[[package]]
+name = "windows-collections"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
+dependencies = [
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -7683,7 +7750,18 @@ checksum = "fc6a41e98427b19fe4b73c550f060b59fa592d7d686537eebf9385621bfbad8e"
 dependencies = [
  "windows-core 0.61.2",
  "windows-link 0.1.3",
- "windows-threading",
+ "windows-threading 0.1.0",
+]
+
+[[package]]
+name = "windows-future"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+dependencies = [
+ "windows-core 0.62.2",
+ "windows-link 0.2.1",
+ "windows-threading 0.2.1",
 ]
 
 [[package]]
@@ -7750,6 +7828,16 @@ checksum = "9150af68066c4c5c07ddc0ce30421554771e528bde427614c61038bc2c92c2b1"
 dependencies = [
  "windows-core 0.61.2",
  "windows-link 0.1.3",
+]
+
+[[package]]
+name = "windows-numerics"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+dependencies = [
+ "windows-core 0.62.2",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -7909,6 +7997,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b66463ad2e0ea3bbf808b7f1d371311c80e115c0b71d60efc142cafbcfb057a6"
 dependencies = [
  "windows-link 0.1.3",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+dependencies = [
+ "windows-link 0.2.1",
 ]
 
 [[package]]

@@ -202,7 +202,7 @@ mod test {
     use std::path::Path;
     use std::time::Duration;
 
-    use radicle::cob::store::access::{ReadOnly, WriteAs};
+    use radicle::cob::store::access::WriteAs;
     use radicle::cob::{self, Contents, Create, Entry, Evaluate, Version};
     use radicle::crypto::{Seed, SigningKey};
     use radicle::git::Oid;
@@ -308,11 +308,14 @@ mod test {
 
         let repo = profile.storage.repository(rid).unwrap();
         let blob = repo.backend.blob(b"not a commit").unwrap();
-        let name = radicle::git::refs::storage::cob(&profile.public_key, &TYPENAME, &blob.into());
+        let name = radicle::git::refs::storage::cob_with_namespace(
+            &profile.public_key,
+            &TYPENAME,
+            &blob.into(),
+        );
         repo.backend
             .reference(name.as_str(), blob, true, "Not a commit")
             .unwrap();
-        assert!(JobsStore::open(&repo, ReadOnly).unwrap().all().is_err());
 
         let state = AppState { profile };
         let listed = state.jobs_by_commits(rid, vec![other, head]).unwrap();

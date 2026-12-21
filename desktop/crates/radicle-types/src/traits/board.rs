@@ -161,13 +161,15 @@ pub trait Boards: Profile {
         let issues = profile
             .issues(&repo)?
             .list()?
-            .filter_map(|issue| issue.ok().map(|(id, _)| id))
+            .filter_map(|issue| issue.ok().filter(|loaded| loaded.object.is_some()))
+            .map(|loaded| loaded.id)
             .collect::<HashSet<_>>();
 
         Ok(profile
             .patches(&repo)?
             .list()?
             .filter_map(Result::ok)
+            .filter_map(|loaded| Some((loaded.id, loaded.object?)))
             .filter_map(|(id, patch)| {
                 let text = format!("{}\n{}", patch.title(), patch.description());
                 let issues: Vec<_> = linked_issues(&text, rid)

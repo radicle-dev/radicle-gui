@@ -78,22 +78,17 @@ pub trait IssuesMut: Profile {
         let signer = profile.signer()?;
         let mut issues = profile.issues_mut(&repo, &signer)?;
         on_event(cobs::CacheEvent::Started { rid })?;
-        issues.write_all(|result, progress| {
-            match result {
-                Ok((id, _)) => {
-                    if on_event(cobs::CacheEvent::Progress {
-                        rid,
-                        oid: **id,
-                        current: progress.current(),
-                        total: progress.total(),
-                    })
-                    .is_err()
-                    {
-                        log::error!("Failed to send progress");
-                    }
-                }
-                Err(err) => log::warn!("Failed to retrieve issue: {err}"),
-            };
+        issues.write_all(|loaded, progress| {
+            if on_event(cobs::CacheEvent::Progress {
+                rid,
+                oid: *loaded.id,
+                current: progress.current(),
+                total: progress.total(),
+            })
+            .is_err()
+            {
+                log::error!("Failed to send progress");
+            }
             std::ops::ControlFlow::Continue(())
         })?;
         on_event(cobs::CacheEvent::Finished { rid })?;

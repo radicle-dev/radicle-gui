@@ -1561,31 +1561,54 @@ fn moves_that_do_not_link_their_local_card_are_ignored() {
 }
 
 /// A copy of the operation `op` without `parent` among its git parents, and
-/// with the same message, so the same trailers.
-fn without_parent(repo: &raw::Repository, op: Oid, parent: Oid) -> Oid {
-    let genuine = repo.find_commit(op.into()).unwrap();
-    let signature = genuine.header_field_bytes("gpgsig").unwrap();
+/// with the same message, so the same trailers. It's written the way an older
+/// client would, signing only its tree: a commit signature can't survive the
+/// change of parents, while a tree signature still verifies.
+fn without_parent(
+    repo: &radicle::storage::git::Repository,
+    signer: &SigningKey,
+    op: Oid,
+    parent: Oid,
+) -> Oid {
+    use radicle::cob::change::Storage as _;
+
+    let genuine = repo.backend.find_commit(op.into()).unwrap();
+    let manifest = repo.manifest_of(&op).unwrap();
+    let legacy = radicle::cob::Manifest::new(manifest.type_name, manifest.version);
+    let blob = repo
+        .backend
+        .blob(&serde_json::to_vec(&legacy).unwrap())
+        .unwrap();
+    let mut tree = repo
+        .backend
+        .treebuilder(Some(&genuine.tree().unwrap()))
+        .unwrap();
+    tree.insert("manifest", blob, raw::FileMode::Blob.into())
+        .unwrap();
+    let tree = repo.backend.find_tree(tree.write().unwrap()).unwrap();
+    let signature = radicle::crypto::ExtendedSignature::try_sign(signer, tree.id().as_bytes())
+        .unwrap()
+        .to_pem()
+        .unwrap();
     let parents: Vec<_> = genuine
         .parents()
         .filter(|p| Oid::from(p.id()) != parent)
         .collect();
     let parents: Vec<_> = parents.iter().collect();
     let buffer = repo
+        .backend
         .commit_create_buffer(
             &genuine.author(),
             &genuine.committer(),
             genuine.message().unwrap(),
-            &genuine.tree().unwrap(),
+            &tree,
             &parents,
         )
         .unwrap();
-    repo.commit_signed(
-        buffer.as_str().unwrap(),
-        signature.as_str().unwrap(),
-        Some("gpgsig"),
-    )
-    .unwrap()
-    .into()
+    repo.backend
+        .commit_signed(buffer.as_str().unwrap(), signature.trim_end(), None)
+        .unwrap()
+        .into()
 }
 
 /// Replaces the tip of `alice`'s reference to board `id` with a copy of it
@@ -1596,10 +1619,14 @@ fn drop_parent(
     id: &BoardId,
     parent: Oid,
 ) -> radicle::cob::Entry {
-    let name = radicle::git::refs::storage::cob(alice.signer.public_key(), &crate::TYPENAME, id)
-        .to_string();
+    let name = radicle::git::refs::storage::cob_with_namespace(
+        alice.signer.public_key(),
+        &crate::TYPENAME,
+        id,
+    )
+    .to_string();
     let tip = repo.backend.refname_to_id(&name).unwrap();
-    let copy = without_parent(&repo.backend, tip.into(), parent);
+    let copy = without_parent(repo, &alice.signer, tip.into(), parent);
     repo.backend
         .reference(&name, copy.into(), true, "")
         .unwrap();
@@ -1661,12 +1688,16 @@ fn boards_whose_first_identity_is_not_a_parent_are_ignored() {
 
     // The same first op, with the identity in a trailer but not a parent.
     let identity = repo.identity_head().unwrap();
-    let copy = without_parent(&repo.backend, *id, identity);
+    let copy = without_parent(&repo, &alice.signer, *id, identity);
     let entry = radicle::cob::change::Storage::load(&*repo, copy).unwrap();
     assert_eq!(entry.resource, Some(identity));
     let copy = BoardId::from(copy);
-    let name = radicle::git::refs::storage::cob(alice.signer.public_key(), &crate::TYPENAME, &copy)
-        .to_string();
+    let name = radicle::git::refs::storage::cob_with_namespace(
+        alice.signer.public_key(),
+        &crate::TYPENAME,
+        &copy,
+    )
+    .to_string();
     repo.backend
         .reference(&name, (*copy).into(), true, "")
         .unwrap();
@@ -1706,7 +1737,7 @@ fn proofs_whose_identity_is_not_a_parent_are_ignored() {
         .unwrap()
         .resource
         .unwrap();
-    let copy = without_parent(&repo.backend, assignment, identity);
+    let copy = without_parent(&repo, &alice.signer, assignment, identity);
 
     let mut boards = Boards::open(&*repo, WriteAs::new(&bob)).unwrap();
     let board = move_card(

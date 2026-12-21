@@ -5,10 +5,11 @@ use ts_rs::TS;
 
 use radicle::cob::identity;
 use radicle::git::canonical::rules::{self, RawRules};
-use radicle::identity::doc::{self, GetRawCanonicalRefs};
+use radicle::identity::doc::{self, GetPayload as _};
 use radicle::node::AliasStore;
 
 use crate::cobs::Author;
+use crate::error::Error;
 use crate::repo::Visibility;
 
 /// The identity of a repository: the document as it stands now, plus every
@@ -243,7 +244,7 @@ impl Doc {
             .map(|id| id.to_string())
             .collect::<Vec<_>>();
 
-        let project = doc.project().ok().map(|project| Project {
+        let project = doc.project().and_then(Result::ok).map(|project| Project {
             name: project.name().to_string(),
             description: project.description().to_string(),
             default_branch: project.default_branch().to_string(),
@@ -306,8 +307,7 @@ fn canonical_ref_rules(
         Ok(crefs) => (RawRules::from(crefs.rules().clone()), None),
         Err(err) => (
             doc.raw_canonical_refs()
-                .ok()
-                .flatten()
+                .and_then(Result::ok)
                 .map(|crefs| crefs.raw_rules().clone())
                 .unwrap_or_default(),
             Some(err.to_string()),
@@ -383,7 +383,7 @@ pub fn changes(from: Option<&doc::Doc>, to: &doc::Doc, aliases: &impl AliasStore
         });
     }
 
-    if let (Ok(before), Ok(after)) = (from.project(), to.project()) {
+    if let (Some(Ok(before)), Some(Ok(after))) = (from.project(), to.project()) {
         if before.name() != after.name() {
             changes.push(Change::NameChanged {
                 from: before.name().to_string(),
@@ -409,8 +409,8 @@ pub fn changes(from: Option<&doc::Doc>, to: &doc::Doc, aliases: &impl AliasStore
 /// Payloads `changes` does not compare field by field. The project payload is
 /// left out only when both documents have one.
 fn payload_changes(from: &doc::Doc, to: &doc::Doc) -> Vec<Change> {
-    let project = doc::PayloadId::project();
-    let compared = from.project().is_ok() && to.project().is_ok();
+    let project = doc::PayloadId::project().clone();
+    let compared = matches!(from.project(), Some(Ok(_))) && matches!(to.project(), Some(Ok(_)));
     let before: BTreeMap<_, _> = from
         .payload()
         .iter()
@@ -443,4 +443,9 @@ fn payload_changes(from: &doc::Doc, to: &doc::Doc) -> Vec<Change> {
         }
     }
     changes
+}
+
+/// The project payload of `doc`, which must be present and valid.
+pub(crate) fn project_of(doc: &doc::Doc) -> Result<radicle::identity::Project, Error> {
+    Ok(doc.project().ok_or(Error::MissingProject)??)
 }

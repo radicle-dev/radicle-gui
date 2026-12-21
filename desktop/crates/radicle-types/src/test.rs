@@ -44,7 +44,7 @@ pub fn profile(home: &Path, seed: [u8; 32]) -> radicle::Profile {
 
     // Migrate COBs cache.
     let mut cobs = home.cobs_db_mut().unwrap();
-    cobs.migrate(migrate::ignore).unwrap();
+    cobs.migrate(&storage, migrate::ignore).unwrap();
 
     radicle::storage::git::transport::local::register(storage.clone());
     keystore.store(&signer, "radicle", None).unwrap();

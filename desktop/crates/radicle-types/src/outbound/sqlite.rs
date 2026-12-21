@@ -61,7 +61,7 @@ impl PatchStorage for Sqlite {
                  patch->'$.state' AS state,
                  COUNT(*) AS count
              FROM patches
-             WHERE repo = ?1
+             WHERE repo = ?1 AND patch IS NOT NULL
              GROUP BY patch->'$.state.status'",
         )?;
         stmt.bind((1, &rid))?;
@@ -92,7 +92,7 @@ impl PatchStorage for Sqlite {
                  FROM JSON_EACH(JSON_EXTRACT(p.patch, '$.revisions')) AS revision
              ) AS last_revision_timestamp
              FROM patches AS p
-             WHERE repo = ?1
+             WHERE repo = ?1 AND patch IS NOT NULL
              ORDER BY last_revision_timestamp DESC, id DESC;
              ",
         )?;
@@ -168,7 +168,7 @@ impl Sqlite {
                  WHERE JSON_EXTRACT(comment.value, '$.replyTo') IS NULL
              ) AS created_timestamp
              FROM issues AS i
-             WHERE repo = ?1
+             WHERE repo = ?1 AND issue IS NOT NULL
              {filter}
              ORDER BY created_timestamp DESC, id DESC;
              "

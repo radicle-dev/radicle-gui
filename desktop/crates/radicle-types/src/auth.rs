@@ -80,7 +80,7 @@ pub fn register(
             ssh_key::Error::Crypto,
         )))?;
 
-    agent.register(&secret)?;
+    agent.register(&secret, "Radicle key loaded by Radicle Desktop.".to_owned())?;
 
     Ok(())
 }

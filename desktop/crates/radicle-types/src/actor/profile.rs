@@ -457,7 +457,7 @@ pub fn profile_tree_with<'a>(
     };
     let is_file = |entry: &git2::TreeEntry| entry.kind() == Some(git2::ObjectType::Blob);
     let mut update = git2::build::TreeUpdateBuilder::new();
-    update.upsert(PROFILE_PATH, blob, git::raw::FileMode::Blob);
+    update.upsert(PROFILE_PATH, blob, git::raw::FileMode::Blob)?;
 
     for (stem, named) in [("avatar", &profile.avatar), ("banner", &profile.banner)] {
         let named = named.as_deref();
@@ -467,7 +467,7 @@ pub fn profile_tree_with<'a>(
             .filter(|path| Some(path.as_str()) != named)
             .filter(|path| baseline.get_name(path).is_some_and(|entry| is_file(&entry)));
         for path in earlier {
-            update.remove(path);
+            update.remove(path)?;
         }
 
         if let Some(image) = images.iter().find(|image| image.stem == stem) {
@@ -484,7 +484,7 @@ pub fn profile_tree_with<'a>(
                 image.path.as_str(),
                 repo.blob(&image.bytes)?,
                 git::raw::FileMode::Blob,
-            );
+            )?;
         } else if let Some(path) = named.filter(|path| !path.contains(':')) {
             let path = std::path::Path::new(path);
             let theirs = || {
@@ -495,7 +495,7 @@ pub fn profile_tree_with<'a>(
             if baseline.get_path(path).is_err()
                 && let Some(entry) = theirs()
             {
-                update.upsert(path, entry.id(), git::raw::FileMode::Blob);
+                update.upsert(path, entry.id(), git::raw::FileMode::Blob)?;
             }
         }
     }

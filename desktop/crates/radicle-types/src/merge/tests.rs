@@ -453,7 +453,7 @@ fn a_merged_patch_in_the_canonical_branch_is_merged_for_a_key_that_lacks_the_com
 }
 
 #[test]
-fn a_merge_below_the_threshold_of_the_rule_can_be_cosigned() {
+fn a_merge_below_the_threshold_of_the_rule_leaves_the_patch_to_merge() {
     let fixture = Fixture::with_rules(
         &[BOB],
         1,
@@ -471,7 +471,9 @@ fn a_merge_below_the_threshold_of_the_rule_can_be_cosigned() {
     fixture.set_branch(ME, "dev", fixture.root);
     fixture.set_branch(BOB, "dev", head);
     fixture.merge_as(BOB, patch, revision, head);
-    assert!(matches!(
+    // Merges count towards the target branch's rule, which needs two, so the
+    // patch isn't merged yet and ours is a plain merge, not a cosign.
+    assert!(!matches!(
         fixture.get_patch(patch).state(),
         State::Merged { .. }
     ));
@@ -479,7 +481,7 @@ fn a_merge_below_the_threshold_of_the_rule_can_be_cosigned() {
     let before = state(&fixture, patch);
     assert_eq!(before.target, "dev");
     assert_eq!(before.status, fast_forward(head));
-    assert!(before.cosign);
+    assert!(!before.cosign);
 
     merge(&fixture, patch, revision, head).unwrap();
 
@@ -490,6 +492,10 @@ fn a_merge_below_the_threshold_of_the_rule_can_be_cosigned() {
         repo.backend.refname_to_id("refs/heads/dev").ok(),
         Some(head)
     );
+    assert!(matches!(
+        fixture.get_patch(patch).state(),
+        State::Merged { .. }
+    ));
 }
 
 #[test]

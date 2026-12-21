@@ -80,7 +80,7 @@ fn resolve_revision(
                 Some(rev) => rev,
                 None => {
                     let DocAt { doc, .. } = repo.identity_doc()?;
-                    doc.project()
+                    crate::identity::project_of(&doc)
                         .map_err(|e| Error::RevisionNotFound(e.to_string()))?
                         .default_branch()
                         .to_string()
@@ -418,7 +418,7 @@ pub trait Repo: Profile {
 
             let Some(data) = doc
                 .payload()
-                .get(&doc::PayloadId::project())
+                .get(doc::PayloadId::project())
                 .and_then(|payload| repo::ProjectPayloadData::try_from((*payload).clone()).ok())
             else {
                 continue;
@@ -744,7 +744,7 @@ pub trait Repo: Profile {
         let commit = repo.commit(head)?;
         let project = doc
             .payload()
-            .get(&doc::PayloadId::project())
+            .get(doc::PayloadId::project())
             .and_then(|payload| {
                 let patches = profile.patches(repo).ok()?;
                 let patches = patches.counts().ok()?;
@@ -1072,8 +1072,7 @@ pub trait Repo: Profile {
         }
 
         let DocAt { doc, .. } = storage_repo.identity_doc()?;
-        let revision = doc
-            .project()
+        let revision = crate::identity::project_of(&doc)
             .map_err(|e| Error::RevisionNotFound(e.to_string()))?
             .default_branch()
             .to_string();
@@ -1390,7 +1389,7 @@ mod test {
             let mut identity = Identity::load_mut(&repo, &signer).unwrap();
             let mut doc = identity.doc().clone().edit();
             doc.payload.insert(
-                PayloadId::canonical_refs(),
+                PayloadId::canonical_refs().clone(),
                 serde_json::json!({
                     "rules": {
                         "refs/tags/*": { "allow": "delegates", "threshold": 1 },

@@ -75,6 +75,7 @@ fn write_op(
         related,
         signer,
         cob::change::Template {
+            version: cob::change::store::Version::default(),
             type_name: TYPENAME.clone(),
             tips,
             message: "Update board".into(),

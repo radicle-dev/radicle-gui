@@ -127,6 +127,7 @@ fn profile_file_tree<'r>(repo: &'r git::raw::Repository, json: &[u8]) -> git::ra
             repo.blob(json).unwrap(),
             git::raw::FileMode::Blob,
         )
+        .unwrap()
         .create_updated(repo, &empty)
         .unwrap();
     repo.find_tree(tree).unwrap()
@@ -484,6 +485,7 @@ fn a_folder_where_a_picture_goes_is_not_replaced() {
             repo.blob(b"kept").unwrap(),
             git::raw::FileMode::Blob,
         )
+        .unwrap()
         .create_updated(&repo, &empty)
         .unwrap();
     let with_folder = repo.find_tree(with_folder).unwrap();

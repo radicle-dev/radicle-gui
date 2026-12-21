@@ -18,10 +18,10 @@ tauri-build = { version = "2.6.1", features = ["isolation"] }
 anyhow = { version = "1.0.90" }
 base64 = { version = "0.22.1" }
 either = { version = "1.15" }
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
 infer = { version = "0.19.0" }
 log = { version = "0.4.22" }
-radicle = { version = "0.25", features = ["tor", "i2p"] }
+radicle = { version = "0.26", features = ["tor", "i2p"] }
 radicle-types = { version = "0.1.0", path = "../radicle-types" }
 serde = { version = "1.0.0", features = ["derive"] }
 serde_json = { version = "1.0.0" }

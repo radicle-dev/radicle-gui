@@ -64,12 +64,21 @@ pub trait Actor: Repo {
         let doc = actor::initial_doc(&name, NEW_BRANCH, did)?;
         // The id is the document's hash, so a retired actor or a leftover of
         // the same name has it already.
-        let rid = RepoId::from(doc.encode().map_err(actor::Error::Doc)?.0);
+        let rid = RepoId::from(
+            doc.encode(git::ObjectFormat::Sha1)
+                .map_err(actor::Error::Doc)?
+                .0,
+        );
         if radicle::storage::git::paths::repository(&radicle_profile.storage, &rid).exists() {
             return Err(actor::Error::NameTaken(name).into());
         }
 
-        let (repo, identity) = Repository::init(&doc, &radicle_profile.storage, &signer)?;
+        let (repo, identity) = Repository::init(
+            &doc,
+            &radicle_profile.storage,
+            &signer,
+            git::ObjectFormat::Sha1,
+        )?;
 
         // Everything after `init` must land, or the repository goes away:
         // a half-built one would block every later attempt as "exists".
@@ -78,7 +87,7 @@ pub trait Actor: Repo {
             let signature = repo.backend.signature()?;
             let branch = git::fmt::RefString::try_from(NEW_BRANCH)
                 .expect("NEW_BRANCH is a valid branch name");
-            let branch = git::refs::storage::branch_of(&public_key, &branch);
+            let branch = branch_of(&public_key, &branch);
             repo.backend.commit(
                 Some(branch.as_str()),
                 &signature,
@@ -90,8 +99,7 @@ pub trait Actor: Repo {
 
             repo.set_remote_identity_root_to(&public_key, identity)?;
             repo.set_identity_head_to(identity)?;
-            repo.set_canonical_symbolic_refs("set-canonical from actor init")?;
-            repo.set_default_branch_to_canonical_head()?;
+            set_canonical_refs(&repo, "set-canonical from actor init")?;
             repo.sign_refs(&signer)?;
 
             let history = actor::identity_history(&repo)?;
@@ -161,8 +169,10 @@ pub trait Actor: Repo {
         let radicle_profile = self.profile();
         let signer = radicle_profile.signer()?;
         let public_key = radicle_profile.public_key;
-        let default_branch = repo.identity_doc()?.project()?.default_branch().clone();
-        let branch = git::refs::storage::branch_of(&public_key, &default_branch);
+        let default_branch = crate::identity::project_of(&repo.identity_doc()?.doc)?
+            .default_branch()
+            .clone();
+        let branch = branch_of(&public_key, &default_branch);
 
         // A controller under a threshold of one moves the canonical branch
         // alone, and the move fails only when the controllers' branches have
@@ -265,7 +275,7 @@ pub trait Actor: Repo {
         let publish = || -> Result<bool, Error> {
             // Only a missing quorum is waited out; any other failure undoes
             // the edit.
-            let moved = match repo.set_default_branch_to_canonical_head() {
+            let moved = match set_canonical_refs(&repo, "set-canonical from actor edit") {
                 Ok(_) => true,
                 Err(RepositoryError::Quorum(e)) => {
                     log::warn!("The canonical head of {} has no quorum: {e}", current.rid);
@@ -347,8 +357,10 @@ pub trait Actor: Repo {
         let cursor = skip.unwrap_or(0);
 
         let head = repo.head().ok().map(|(_, oid)| git::raw::Oid::from(oid));
-        let default_branch = repo.identity_doc()?.project()?.default_branch().clone();
-        let branch = git::refs::storage::branch_of(&self.profile().public_key, &default_branch);
+        let default_branch = crate::identity::project_of(&repo.identity_doc()?.doc)?
+            .default_branch()
+            .clone();
+        let branch = branch_of(&self.profile().public_key, &default_branch);
         let own = repo.backend.refname_to_id(branch.as_str()).ok();
 
         let mut walk = repo.backend.revwalk()?;
@@ -985,7 +997,7 @@ fn forks(
     local: &PublicKey,
     head: git::Oid,
 ) -> Result<Vec<ActorFork>, Error> {
-    let default_branch = doc.project()?.default_branch().clone();
+    let default_branch = crate::identity::project_of(doc)?.default_branch().clone();
     let head = git::raw::Oid::from(head);
     let profile_at = |commit: git::raw::Oid| {
         Ok::<_, actor::Error>(match actor::read_profile(&repo.backend, commit.into())? {
@@ -1047,7 +1059,7 @@ fn forks(
         .filter(|key| key.controller && *key.did != *local);
 
     for key in others {
-        let branch = git::refs::storage::branch_of(&key.did, &default_branch);
+        let branch = branch_of(&key.did, &default_branch);
         let Ok(tip) = repo.backend.refname_to_id(branch.as_str()) else {
             continue;
         };
@@ -1150,6 +1162,18 @@ fn effect(
             || !actor::changes_only_keys(doc, proposed_doc)
             || hidden,
     }
+}
+
+/// Point the canonical default branch at the head its delegates agree on,
+/// and set the canonical symbolic refs, together.
+fn set_canonical_refs(repo: &Repository, message: &str) -> Result<(), RepositoryError> {
+    let (branch, head) = repo.canonical_head()?;
+    let crefs = repo
+        .identity_doc()
+        .map_err(RepositoryError::from)?
+        .canonical_refs()
+        .map_err(RepositoryError::from)?;
+    repo.update_canonical_refs(crefs.symbolic(), [(&branch, head)], message)
 }
 
 /// Those of `dids` that vote on a change to `doc`.
@@ -1318,7 +1342,11 @@ fn repositories(storage: &radicle::storage::git::Storage) -> Result<Vec<(RepoId,
         let Ok(rid) = RepoId::try_from(entry.file_name()) else {
             continue;
         };
-        match storage.repository(rid).and_then(|repo| repo.identity_doc()) {
+        match storage
+            .repository(rid)
+            .map_err(radicle::storage::IdentityDocError::from)
+            .and_then(|repo| repo.identity_doc())
+        {
             Ok(doc) => repos.push((rid, doc.into())),
             Err(e) => log::warn!("Skipping {rid} while looking for the actor: {e}"),
         }
@@ -1590,6 +1618,14 @@ fn checked_enrollment<A: Actor + ?Sized>(
         repo,
         history,
     })
+}
+
+/// `refs/namespaces/<remote>/refs/heads/<branch>`
+fn branch_of<'a>(
+    remote: &radicle::crypto::PublicKey,
+    branch: &git::fmt::RefStr,
+) -> git::fmt::Namespaced<'a> {
+    git::fmt::Qualified::from(git::fmt::lit::refs_heads(branch)).with_namespace(remote.into())
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+use radicle::identity::doc::GetPayload as _;
 use std::str::FromStr;
 
 use radicle::crypto::{Seed, Signer as _, SigningKey};
@@ -120,7 +121,10 @@ fn initial_doc_marks_the_actor() {
     assert_eq!(payload.kind, ActorKind::Person);
     assert_eq!(payload.keys.get(&did).map(String::as_str), Some("root"));
     assert_eq!(doc.delegates().iter().collect::<Vec<_>>(), vec![&did]);
-    assert_eq!(doc.project().unwrap().default_branch().as_str(), "master");
+    assert_eq!(
+        doc.project().unwrap().unwrap().default_branch().as_str(),
+        "master"
+    );
 }
 
 #[test]

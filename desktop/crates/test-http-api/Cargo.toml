@@ -13,7 +13,7 @@ anyhow = { version = "1.0.90" }
 axum = { version = "0.8.1", default-features = false, features = ["json", "query", "tokio", "http1"] }
 hyper = { version = "1.6", default-features = false }
 lexopt = { version = "0.3.0" }
-radicle = { version = "0.25" }
+radicle = { version = "0.26" }
 radicle-types = { path = "../radicle-types" }
 serde = { version = "1.0.0", features = ["derive"] }
 serde_json = { version = "1.0.0", features = ["preserve_order"] }

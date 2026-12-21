@@ -170,6 +170,7 @@ pub trait Patches: Profile {
             .chain(patches.drafted()?)
             .chain(patches.merged()?)
             .filter_map(|patch| patch.ok())
+            .filter_map(|loaded| Some((loaded.id, loaded.object?)))
             .filter(|(_, patch)| patch.is_targeted_by(&doc, &target).unwrap_or(false))
             .filter_map(|(id, patch)| {
                 let included = merge::included(id, &patch, &commits)?;
@@ -210,22 +211,17 @@ pub trait PatchesMut: Profile {
         let signer = profile.signer()?;
         let mut patches = profile.patches_mut(&repo, &signer)?;
         on_event(cobs::CacheEvent::Started { rid })?;
-        patches.write_all(|result, progress| {
-            match result {
-                Ok((id, _)) => {
-                    if on_event(cobs::CacheEvent::Progress {
-                        rid,
-                        oid: **id,
-                        current: progress.current(),
-                        total: progress.total(),
-                    })
-                    .is_err()
-                    {
-                        log::error!("Failed to send progress");
-                    }
-                }
-                Err(err) => log::warn!("Failed to retrieve patch: {err}"),
-            };
+        patches.write_all(|loaded, progress| {
+            if on_event(cobs::CacheEvent::Progress {
+                rid,
+                oid: *loaded.id,
+                current: progress.current(),
+                total: progress.total(),
+            })
+            .is_err()
+            {
+                log::error!("Failed to send progress");
+            }
             std::ops::ControlFlow::Continue(())
         })?;
         on_event(cobs::CacheEvent::Finished { rid })?;

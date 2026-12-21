@@ -529,7 +529,7 @@ impl PatchRef {
         me: &PublicKey,
         id: &PatchId,
     ) -> Result<Self, git::raw::Error> {
-        let name = git::refs::storage::cob(me, &patch::TYPENAME, id)
+        let name = git::refs::storage::cob_with_namespace(me, &patch::TYPENAME, id)
             .as_str()
             .to_owned();
         let before = branch::ref_at(&repo.backend, &name)?;
@@ -669,6 +669,7 @@ pub(crate) fn record_included<G: radicle::crypto::Signer>(
             .opened()?
             .chain(patches.drafted()?)
             .filter_map(|patch| patch.ok())
+            .filter_map(|loaded| Some((loaded.id, loaded.object?)))
             .filter(|(other, _)| Some(*other) != except)
             .filter(|(other, patch)| {
                 patch.is_targeted_by(doc, target).unwrap_or_else(|e| {

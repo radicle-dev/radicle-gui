@@ -138,6 +138,14 @@ pub enum Error {
     #[error(transparent)]
     CachePatch(#[from] radicle::cob::patch::cache::Error),
 
+    /// Identity document error.
+    #[error(transparent)]
+    IdentityDoc(#[from] radicle::storage::IdentityDocError),
+
+    /// The identity document has no project payload.
+    #[error("repository has no project payload")]
+    MissingProject,
+
     /// Diff error.
     #[error(transparent)]
     Diff(#[from] radicle_surf::diff::git::error::Diff),
