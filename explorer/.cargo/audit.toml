@@ -12,4 +12,9 @@ ignore = [
   # code path is never entered. The fix is in 0.7, but p256 pins crypto-bigint
   # ^0.5, so a lockfile update cannot apply it.
   "RUSTSEC-2026-0387",
+  # curve25519-dalek 4 reaches the lockfile through radicle-crypto and
+  # jsonwebtoken. The bug is only in the AVX-512 backend, which version 4
+  # enables only on nightly compilers, and we build with stable Rust. Remove
+  # this once both move to curve25519-dalek 5.
+  "RUSTSEC-2026-0620",
 ]

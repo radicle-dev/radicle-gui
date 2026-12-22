@@ -1,4 +1,14 @@
 [advisories]
 ignore = [
   "RUSTSEC-2023-0071", # https://radicle.network/nodes/iris.radicle.network/rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5/issues/bd8af7a5e3fd02c0963d7550a5cc2cab00950775
+  # crypto-bigint 0.5 reaches the lockfile through radicle-crypto ->
+  # ssh-key -> p256, p384 and p521. Radicle uses Ed25519 only, so these code
+  # paths are never entered. The fix is in 0.7, but elliptic-curve 0.13 pins
+  # crypto-bigint ^0.5, so a lockfile update cannot apply it.
+  "RUSTSEC-2026-0387",
+  # curve25519-dalek 4 reaches the lockfile through radicle-crypto.
+  # The bug is only in the AVX-512 backend, which version 4 enables only on
+  # nightly compilers, and we build with stable Rust. Remove this once
+  # radicle-crypto moves to curve25519-dalek 5.
+  "RUSTSEC-2026-0620",
 ]
