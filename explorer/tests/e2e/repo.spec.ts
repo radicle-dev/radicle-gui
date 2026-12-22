@@ -133,6 +133,7 @@ test("navigate line numbers", async ({ page }) => {
 });
 
 test("navigate deep file hierarchies", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(sourceBrowsingUrl);
 
   const sourceTree = page.locator(".source-tree");
