@@ -116,8 +116,7 @@ describe("createLinkQueue", () => {
 
     queue.ready();
     queue.receive(["b"]);
-    await settle();
-    expect(opened).toEqual(["a", "b"]);
+    await expect.poll(() => opened).toEqual(["a", "b"]);
   });
 
   test("opens links one at a time, past a failing one", async () => {
@@ -126,8 +125,7 @@ describe("createLinkQueue", () => {
     queue.ready();
     queue.receive(["a", "b"]);
     queue.receive(["c"]);
-    await settle();
-    expect(opened).toEqual(["a", "c"]);
+    await expect.poll(() => opened).toEqual(["a", "c"]);
     expect(overlapped()).toBe(false);
   });
 });
