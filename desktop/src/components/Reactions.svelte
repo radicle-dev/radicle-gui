@@ -3,6 +3,7 @@
   import type { Reaction } from "@bindings/cob/Reaction";
 
   import { emojiToTwemoji, publicKeyFromDid, truncateId } from "@app/lib/utils";
+  import { writeBlock } from "@app/lib/writeBlock";
 
   interface Props {
     reactions: Reaction[];
@@ -10,7 +11,10 @@
     handleReaction?: (authors: Author[], reaction: string) => Promise<void>;
   }
 
-  const { reactions, currentUserNid, handleReaction }: Props = $props();
+  const { reactions, currentUserNid, handleReaction: react }: Props = $props();
+
+  const blocked = writeBlock();
+  const handleReaction = $derived(blocked() === undefined ? react : undefined);
 
   function authorsToTooltip(authors: Author[]) {
     return authors.map(a => a.alias ?? a.did).join("\n");

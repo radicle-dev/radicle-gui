@@ -57,6 +57,7 @@
   import RepoCommit from "@app/views/repo/RepoCommit.svelte";
   import RepoCommits from "@app/views/repo/RepoCommits.svelte";
   import RepoHome from "@app/views/repo/RepoHome.svelte";
+  import UnverifiableCob from "@app/views/repo/UnverifiableCob.svelte";
   import UnloadableRepoView from "@app/views/UnloadableRepo.svelte";
 
   import Command from "./components/Command.svelte";
@@ -308,6 +309,8 @@
         <Issue {...$activeRouteStore.params} />
       {:else if $activeRouteStore.resource === "repo.issues"}
         <Issues {...$activeRouteStore.params} />
+      {:else if $activeRouteStore.resource === "repo.unverifiable"}
+        <UnverifiableCob {...$activeRouteStore.params} />
       {:else if $activeRouteStore.resource === "repo.patch"}
         <Patch {...$activeRouteStore.params} />
       {:else if $activeRouteStore.resource === "repo.patches"}

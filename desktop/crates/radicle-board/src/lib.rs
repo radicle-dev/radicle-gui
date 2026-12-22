@@ -236,6 +236,8 @@ mod cards {
 struct Memo {
     docs: HashMap<Oid, Option<Rc<DocAt>>>,
     roots: HashMap<ObjectId, Option<(ActorId, TypeName)>>,
+    // Whether an operation is part of an issue, by issue and operation.
+    issue_ops: HashMap<(Oid, Oid), bool>,
 }
 
 impl Memo {
@@ -468,7 +470,61 @@ fn linked_identity<R: ReadRepository>(op: Oid, identity: Option<Oid>, repo: &R) 
 }
 
 /// Whether `proof` is an operation of `issue` in which a delegate assigned
-/// `author`.
+/// `author`, as checked when a board is evaluated. Only an operation written
+/// by Radicle 1.11 or later counts.
+pub fn proves_assignment<R>(issue: &Oid, proof: &Oid, author: &ActorId, repo: &R) -> bool
+where
+    R: ReadRepository
+        + cob::change::Storage<
+            ObjectId = Oid,
+            Parent = Oid,
+            PublicKey = crypto::PublicKey,
+            Signature = crypto::Signature,
+        >,
+{
+    assigned(issue, proof, author, repo, &mut Memo::default())
+}
+
+/// Whether `op` reaches `issue`'s root through the operations' own parents.
+/// Git ancestry isn't enough: it also follows related objects, which any
+/// author can link.
+fn of_issue<R>(issue: Oid, op: &cob::Entry, repo: &R, memo: &mut Memo) -> bool
+where
+    R: cob::change::Storage<
+            ObjectId = Oid,
+            Parent = Oid,
+            PublicKey = crypto::PublicKey,
+            Signature = crypto::Signature,
+        >,
+{
+    if op.id == issue {
+        return true;
+    }
+    if let Some(known) = memo.issue_ops.get(&(issue, op.id)) {
+        return *known;
+    }
+    let mut seen = std::collections::HashSet::from([op.id]);
+    let mut queue: Vec<Oid> = op.parents.clone();
+    let mut found = false;
+    while let Some(id) = queue.pop() {
+        if id == issue {
+            found = true;
+            break;
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        match cob::change::Storage::load(repo, id) {
+            Ok(entry) if entry.manifest.type_name == *cob::issue::TYPENAME => {
+                queue.extend(entry.parents);
+            }
+            _ => {}
+        }
+    }
+    memo.issue_ops.insert((issue, op.id), found);
+    found
+}
+
 fn assigned<R>(issue: &Oid, proof: &Oid, author: &ActorId, repo: &R, memo: &mut Memo) -> bool
 where
     R: ReadRepository
@@ -482,13 +538,13 @@ where
     let Ok(entry) = cob::change::Storage::load(repo, *proof) else {
         return false;
     };
-    if !entry.valid_signatures() || entry.manifest.type_name != *cob::issue::TYPENAME {
+    if !entry.has_commit_signature() || entry.manifest.type_name != *cob::issue::TYPENAME {
         return false;
     }
     let Ok(op) = Op::<cob::issue::Action>::try_from(&entry) else {
         return false;
     };
-    if proof != issue && !matches!(repo.is_ancestor_of(*issue, *proof), Ok(true)) {
+    if !of_issue(*issue, &entry, repo, memo) {
         return false;
     }
     let Some(doc) =

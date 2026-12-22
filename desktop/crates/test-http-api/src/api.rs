@@ -249,6 +249,11 @@ pub fn router(shared: Shared) -> Router {
             "/fetch_unloadable_repo",
             post(fetch_unloadable_repo_handler),
         )
+        .route("/cob_missing_authors", post(cob_missing_authors_handler))
+        .route("/fetch_cob_authors", post(fetch_cob_authors_handler))
+        .route("/cob_health", post(cob_health_handler))
+        .route("/cache_rebuilding", post(cache_rebuilding_handler))
+        .route("/fetch_cob_health", post(fetch_cob_health_handler))
         .route(
             "/reclone_unloadable_repo",
             post(reclone_unloadable_repo_handler),
@@ -487,6 +492,70 @@ async fn fetch_unloadable_repo_handler(
     Json(RepoBody { rid }): Json<RepoBody>,
 ) -> impl IntoResponse {
     let outcome = ctx.fetch_unloadable_repo(rid)?;
+    Ok::<_, Error>(Json(outcome))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CobAuthorsBody {
+    pub rid: identity::RepoId,
+    pub kind: radicle_types::cob_authors::CobKind,
+    pub cob_id: git::Oid,
+    #[serde(default)]
+    pub follow: Vec<identity::Did>,
+}
+
+async fn cob_missing_authors_handler(
+    Ctx(ctx): Ctx,
+    Json(CobAuthorsBody {
+        rid, kind, cob_id, ..
+    }): Json<CobAuthorsBody>,
+) -> impl IntoResponse {
+    let missing = ctx.cob_missing_authors(rid, kind, cob_id)?;
+    Ok::<_, Error>(Json(missing))
+}
+
+async fn fetch_cob_authors_handler(
+    Ctx(ctx): Ctx,
+    Json(CobAuthorsBody {
+        rid,
+        kind,
+        cob_id,
+        follow,
+    }): Json<CobAuthorsBody>,
+) -> impl IntoResponse {
+    let outcome = ctx.fetch_cob_authors(rid, kind, cob_id, follow)?;
+    Ok::<_, Error>(Json(outcome))
+}
+
+#[derive(Serialize, Deserialize)]
+struct CobHealthBody {
+    pub rid: identity::RepoId,
+    pub kind: radicle_types::cob_authors::CobKind,
+    #[serde(default)]
+    pub follow: Vec<identity::Did>,
+}
+
+async fn cob_health_handler(
+    Ctx(ctx): Ctx,
+    Json(CobHealthBody { rid, kind, .. }): Json<CobHealthBody>,
+) -> impl IntoResponse {
+    let health = ctx.cob_health(rid, kind)?;
+    Ok::<_, Error>(Json(health))
+}
+
+async fn cache_rebuilding_handler(
+    Ctx(ctx): Ctx,
+    Json(CobHealthBody { rid, kind, .. }): Json<CobHealthBody>,
+) -> impl IntoResponse {
+    Ok::<_, Error>(Json(ctx.cache_rebuilding(rid, kind)))
+}
+
+async fn fetch_cob_health_handler(
+    Ctx(ctx): Ctx,
+    Json(CobHealthBody { rid, kind, follow }): Json<CobHealthBody>,
+) -> impl IntoResponse {
+    let outcome = ctx.fetch_cob_health(rid, kind, follow)?;
     Ok::<_, Error>(Json(outcome))
 }
 

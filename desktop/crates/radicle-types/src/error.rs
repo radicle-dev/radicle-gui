@@ -320,6 +320,18 @@ impl Error {
                 "AliasError.InvalidAlias"
             }
             Error::FileTooLarge(_) => "PayloadError.TooLarge",
+            Error::Issue(radicle::issue::Error::Store(
+                radicle::cob::store::Error::RequiredRef(_),
+            ))
+            | Error::Patch(radicle::patch::Error::Store(
+                radicle::cob::store::Error::RequiredRef(_),
+            )) => "CobError.RequiredRef",
+            Error::Issue(radicle::issue::Error::Store(radicle::cob::store::Error::Update(
+                radicle::cob::error::Update::PrunedTip { .. },
+            )))
+            | Error::Patch(radicle::patch::Error::Store(radicle::cob::store::Error::Update(
+                radicle::cob::error::Update::PrunedTip { .. },
+            ))) => "CobError.PrunedTip",
             Error::Actor(error) => error.code(),
             Error::Merge(error) => error.code(),
             Error::Branch(error) => error.code(),

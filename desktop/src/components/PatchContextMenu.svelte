@@ -11,6 +11,7 @@
   import * as roles from "@app/lib/roles";
   import { serialEdits } from "@app/lib/serialEdits";
   import { formatOid, publicKeyFromDid } from "@app/lib/utils";
+  import { listWriteBlock } from "@app/lib/writeBlock";
 
   import { announce } from "@app/components/AnnounceSwitch.svelte";
   import CobMetadataSubmenus from "@app/components/CobMetadataSubmenus.svelte";
@@ -58,7 +59,16 @@
 
   const enqueue = serialEdits("Editing patch failed");
 
+  // Unknown until checked, which is quick; heartwood refuses the write anyway.
+  let blockedReason: string | undefined = $state();
+  $effect(() => {
+    void listWriteBlock(repo.rid, "patch", patch.id).then(reason => {
+      blockedReason = reason;
+    });
+  });
+
   function edit(action: Action) {
+    if (blockedReason) return;
     const args = {
       rid: repo.rid,
       cobId: patch.id,
@@ -98,6 +108,8 @@
       <button
         class="menu-item"
         role="menuitem"
+        aria-disabled={blockedReason !== undefined}
+        title={blockedReason}
         onclick={() => setState("open")}>
         <Icon name="patch" />
         Mark as ready for review
@@ -106,6 +118,8 @@
       <button
         class="menu-item"
         role="menuitem"
+        aria-disabled={blockedReason !== undefined}
+        title={blockedReason}
         onclick={() => setState("draft")}>
         <Icon name="patch-draft" />
         Convert to draft
@@ -115,6 +129,8 @@
       <button
         class="menu-item"
         role="menuitem"
+        aria-disabled={blockedReason !== undefined}
+        title={blockedReason}
         onclick={() => setState("open")}>
         <Icon name="patch" />
         Reopen
@@ -123,6 +139,8 @@
       <button
         class="menu-item"
         role="menuitem"
+        aria-disabled={blockedReason !== undefined}
+        title={blockedReason}
         onclick={() => setState("archived")}>
         <Icon name="patch-archived" />
         Archive
@@ -136,7 +154,8 @@
       assignees={patch.assignees}
       candidates={repo.delegates}
       {labelSuggestions}
-      {edit} />
+      {edit}
+      disabledReason={blockedReason} />
     <div class="menu-separator"></div>
   {/if}
   <button

@@ -10,7 +10,7 @@
   import { createQuery, onInvalidate } from "@radicle-gui/ui/lib/query.svelte";
   import delay from "lodash/delay";
 
-  import { repoInfo } from "@app/lib/cobQueries";
+  import { cobHealth, repoInfo } from "@app/lib/cobQueries";
   import { searchCobs } from "@app/lib/cobSearch";
   import { debounced } from "@app/lib/debounced.svelte";
   import { channel, invoke } from "@app/lib/invoke";
@@ -20,6 +20,7 @@
     updateIssueCounts,
   } from "@app/lib/issueCounts.svelte";
   import { createListContextMenu } from "@app/lib/listContextMenu.svelte";
+  import { createListHealth } from "@app/lib/listHealth.svelte";
   import { show } from "@app/lib/modal";
   import { overflowFade } from "@app/lib/overflowFade";
   import { createPaginatedList } from "@app/lib/paginatedList.svelte";
@@ -31,6 +32,7 @@
   import Button from "@app/components/Button.svelte";
   import CobCacheWarning from "@app/components/CobCacheWarning.svelte";
   import FuzzySearch from "@app/components/FuzzySearch.svelte";
+  import HiddenCobsNotice from "@app/components/HiddenCobsNotice.svelte";
   import Icon from "@app/components/Icon.svelte";
   import IssueContextMenu from "@app/components/IssueContextMenu.svelte";
   import IssueTeaser from "@app/components/IssueTeaser.svelte";
@@ -54,6 +56,19 @@
   const repoQuery = createQuery(queryClient, () => repoInfo(loadedRepo.rid));
   const repo = $derived(repoQuery.current.data ?? loadedRepo);
 
+  let cacheState: CacheEvent | undefined = $state();
+  const listHealth = createListHealth(
+    () => loadedRepo.rid,
+    "issue",
+    () => cacheState,
+    () => {
+      void list.revalidate();
+      resetIssueCounts();
+    },
+  );
+  const health = $derived(listHealth.health);
+  const shownCacheState = $derived(listHealth.cacheState);
+
   function listKey(filter: IssueStatus): string {
     return `repo.issues:${repo.rid}:${filter}`;
   }
@@ -62,10 +77,6 @@
   let searchInput = $state("");
   const debouncedSearch = debounced(() => searchInput, 150);
   let showSearch = $state(false);
-  let cacheState: CacheEvent | undefined = $state();
-  // Height of the cache-warning banner above the list; fed to the virtualizer
-  // as a start offset since it shares the same scroll viewport.
-  let chromeHeight = $state(0);
 
   const project = $derived(repo.payloads["xyz.radicle.project"]!);
 
@@ -128,6 +139,9 @@
     } finally {
       await list.revalidate();
       resetIssueCounts();
+      void queryClient.invalidateQueries({
+        queryKey: cobHealth(repo.rid, "issue").queryKey,
+      });
 
       delay(() => {
         cacheState = undefined;
@@ -262,6 +276,15 @@
         </a>
       </div>
       <div class="actions">
+        {#if health}
+          <HiddenCobsNotice rid={repo.rid} kind="issue" {health} />
+        {/if}
+        {#if issueCountMismatch(status) || shownCacheState}
+          <CobCacheWarning
+            noun="issues"
+            cacheState={shownCacheState}
+            onRebuild={rebuildIssueCache} />
+        {/if}
         <div class="search" class:expanded={showSearch}>
           <FuzzySearch
             hasItems={list.items.length > 0}
@@ -305,12 +328,6 @@
     </Topbar>
 
     {#if searchResults.length === 0}
-      {#if issueCountMismatch(status)}
-        <CobCacheWarning
-          noun="issues"
-          {cacheState}
-          onRebuild={rebuildIssueCache} />
-      {/if}
       <div
         class="global-flex"
         style:flex="1"
@@ -328,21 +345,12 @@
       </div>
     {:else}
       <ScrollArea style="height: 100%; min-width: 0;">
-        <div bind:clientHeight={chromeHeight}>
-          {#if issueCountMismatch(status)}
-            <CobCacheWarning
-              noun="issues"
-              {cacheState}
-              onRebuild={rebuildIssueCache} />
-          {/if}
-        </div>
         <VirtualList
           items={searchResults}
           keepRowsOnPrepend={!debouncedSearch.current}
           hasMore={list.more}
           loadingMore={list.loadingMore}
           onLoadMore={() => list.loadMore()}
-          startMargin={chromeHeight}
           estimatedItemSize={80}
           getKey={issue => issue.id}
           initialCache={list.initialCache}
@@ -357,7 +365,8 @@
                 focussed={searchResults.length === 1 && searchInput !== ""}
                 {issue}
                 rid={repo.rid}
-                {status} />
+                {status}
+                unverified={listHealth.isPartial(issue.id)} />
             </div>
           {/snippet}
         </VirtualList>

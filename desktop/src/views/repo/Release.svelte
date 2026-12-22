@@ -7,10 +7,11 @@
   import type { RepoInfo } from "@bindings/repo/RepoInfo";
 
   import { keys } from "@radicle-gui/core/keys";
-  import { onInvalidate } from "@radicle-gui/ui/lib/query.svelte";
+  import { createQuery, onInvalidate } from "@radicle-gui/ui/lib/query.svelte";
   import { onDestroy } from "svelte";
 
   import { pickFiles, pickFolder } from "@app/lib/artifactPickers";
+  import { cobMissing } from "@app/lib/cobQueries";
   import { basename } from "@app/lib/embeds";
   import { invoke } from "@app/lib/invoke";
   import { show } from "@app/lib/modal";
@@ -26,6 +27,7 @@
   import Icon from "@app/components/Icon.svelte";
   import Id from "@app/components/Id.svelte";
   import InlineTitle from "@app/components/InlineTitle.svelte";
+  import MissingAuthorsBanner from "@app/components/MissingAuthorsBanner.svelte";
   import Popover, { closeFocused } from "@app/components/Popover.svelte";
   import ReleaseMetadata from "@app/components/ReleaseMetadata.svelte";
   import ScrollArea from "@app/components/ScrollArea.svelte";
@@ -235,6 +237,31 @@
   // Other people's changes to the release, such as new artifacts or
   // attestations, show as they arrive.
   onInvalidate(queryClient, () => keys.release(repo.rid, release.id), refresh);
+
+  // A redaction that can't be verified is left out. Only one by the
+  // artifact's author or a delegate counts, so downloads wait only while
+  // their changes can't be verified.
+  const missingQuery = createQuery(queryClient, () =>
+    cobMissing(repo.rid, "release", release.id),
+  );
+
+  function unverified(author: string): boolean | "checking" {
+    const missing = missingQuery.current.data;
+    if (missing === undefined) {
+      return "checking";
+    }
+    if (!missing.unverified) {
+      return false;
+    }
+    if (missing.checkFailed) {
+      return true;
+    }
+    const trusted = (did: string) => did === author || delegateIds.has(did);
+    return (
+      (missing.own && trusted(ownDid)) ||
+      missing.authors.some(a => trusted(a.did))
+    );
+  }
 
   async function refreshSeeded() {
     try {
@@ -513,6 +540,12 @@
           </div>
         {/if}
 
+        <MissingAuthorsBanner
+          rid={repo.rid}
+          kind="release"
+          id={release.id}
+          missing={missingQuery.current.data} />
+
         {#if untrustedWarning}
           <div class="untrusted-warning">
             <UntrustedWarning text={untrustedWarning} />
@@ -545,6 +578,7 @@
               cidLabel={cidLabels.get(artifact.cid) ?? artifact.cid}
               seeding={seededCids.has(artifact.cid)}
               {ownLocation}
+              unverified={unverified(artifact.author.did)}
               onChange={refresh} />
           {/each}
         </div>

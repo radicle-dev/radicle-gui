@@ -1204,6 +1204,222 @@ pub trait Repo: Profile {
         })
     }
 
+    fn cob_missing_authors(
+        &self,
+        rid: identity::RepoId,
+        kind: crate::cob_authors::CobKind,
+        id: git::Oid,
+    ) -> Result<crate::cob_authors::CobMissing, Error> {
+        let profile = self.profile();
+        let local = profile.public_key;
+        let unreachable = crate::cob_authors::unreachable(&profile, rid, kind, id)?;
+        let unverified = !unreachable.is_empty();
+        let own = unreachable.contains(&local);
+        let followed = self.followed()?;
+        let to_follow = self.followed_only(rid)? && unreachable.iter().any(|key| !followed(key));
+        // Only changes that can't be verified can block an update.
+        let blocking = if unverified {
+            crate::cob_authors::blocking(&profile.storage, rid, kind, id, &local)?
+        } else {
+            Default::default()
+        };
+        Ok(crate::cob_authors::CobMissing {
+            authors: crate::cob_authors::authors(&profile, unreachable, |key| *key == local),
+            to_follow,
+            blocking: crate::cob_authors::authors(&profile, blocking, |_| false),
+            unverified,
+            own,
+        })
+    }
+
+    /// Restore the missing refs of `authors` for the object from their signed
+    /// refs history, as `rad cob restore` does.
+    fn restore_cob_authors(
+        &self,
+        rid: identity::RepoId,
+        kind: crate::cob_authors::CobKind,
+        id: git::Oid,
+        authors: &[radicle::crypto::PublicKey],
+    ) -> Result<crate::cob_authors::Restored, Error> {
+        crate::cob_authors::restore(&self.profile().storage, rid, kind, id, authors)
+    }
+
+    /// Cache the object again, as after restoring refs. Boards and releases
+    /// aren't cached here: they are evaluated from storage when shown.
+    fn recache_cob(
+        &self,
+        rid: identity::RepoId,
+        kind: crate::cob_authors::CobKind,
+        id: git::Oid,
+    ) -> Result<(), Error> {
+        use crate::cob_authors::CobKind;
+        use radicle::cob::store::access::ReadOnly;
+
+        if !matches!(kind, CobKind::Issue | CobKind::Patch) {
+            return Ok(());
+        }
+        let profile = self.profile();
+        let db = profile.cobs_db_mut()?;
+        db.check_version()?;
+        // Caching only reads the object again, so it needs no signer.
+        let repo = profile.storage.repository(rid)?;
+        if kind == CobKind::Issue {
+            let store = radicle::cob::issue::Issues::open(&repo, ReadOnly)?;
+            radicle::cob::issue::Cache::open(store, db).write(&id.into())?;
+        } else {
+            let store = radicle::cob::patch::Patches::open(&repo, ReadOnly)?;
+            radicle::cob::patch::Cache::open(store, db).write(&id.into())?;
+        }
+        Ok(())
+    }
+
+    /// The missing authors of the object that restoring may bring back, with
+    /// the head of each one's signed refs.
+    fn restore_candidates(
+        &self,
+        rid: identity::RepoId,
+        kind: crate::cob_authors::CobKind,
+        id: git::Oid,
+    ) -> Result<BTreeMap<radicle::crypto::PublicKey, Option<git::Oid>>, Error> {
+        let profile = self.profile();
+        // A repository that only fetches from followed peers only gets theirs.
+        let followed_only = self.followed_only(rid)?;
+        let followed = self.followed()?;
+        let authors = crate::cob_authors::unreachable(&profile, rid, kind, id)?
+            .into_iter()
+            .filter(|author| !followed_only || followed(author));
+        crate::cob_authors::sigrefs_heads(&profile.storage, rid, authors)
+    }
+
+    /// Fetch `rid` from one seed after another until every author of the
+    /// object's changes can be verified. A repository that only fetches from
+    /// followed peers first follows those of `follow` that are still missing,
+    /// which also works while the node is stopped.
+    fn fetch_cob_authors(
+        &self,
+        rid: identity::RepoId,
+        kind: crate::cob_authors::CobKind,
+        id: git::Oid,
+        follow: Vec<identity::Did>,
+    ) -> Result<crate::cob_authors::CobAuthorsFetch, Error> {
+        let profile = self.profile();
+        let local = profile.public_key;
+        let mut node = radicle::Node::new(profile.home().socket_from_env());
+        if self.followed_only(rid)? {
+            let unreachable = crate::cob_authors::unreachable(&profile, rid, kind, id)?;
+            let dids = follow
+                .into_iter()
+                .filter(|did| unreachable.contains(&**did));
+            self::follow(&mut node, &profile, dids)?;
+        } else if !radicle::node::Handle::is_running(&node) {
+            return Err(Error::NodeNotRunning);
+        }
+        let preferred = profile.config.preferred_seeds.clone();
+        let reached = fetch_from_seeds(node, rid, local, preferred, || {
+            crate::cob_authors::unreachable(&profile, rid, kind, id)
+                .is_ok_and(|keys| keys.iter().all(|key| *key == local))
+        });
+        Ok(crate::cob_authors::CobAuthorsFetch {
+            missing: self.cob_missing_authors(rid, kind, id)?.authors,
+            reached,
+        })
+    }
+
+    /// Whether the user is `key` or follows it.
+    fn followed(&self) -> Result<impl Fn(&radicle::crypto::PublicKey) -> bool, Error> {
+        let profile = self.profile();
+        let local = profile.public_key;
+        let policies = profile.policies()?;
+        Ok(move |key: &radicle::crypto::PublicKey| {
+            *key == local || (*policies).is_following(key).unwrap_or(false)
+        })
+    }
+
+    fn cache_rebuilding(&self, rid: identity::RepoId, kind: crate::cob_authors::CobKind) -> bool {
+        crate::cob_authors::rebuilding(rid, kind)
+    }
+
+    fn cob_health(
+        &self,
+        rid: identity::RepoId,
+        kind: crate::cob_authors::CobKind,
+    ) -> Result<crate::cob_authors::CobHealth, Error> {
+        let profile = self.profile();
+        let local = profile.public_key;
+        let found = crate::cob_authors::cached(&profile, rid, kind, |key| *key == local)?;
+        let followed = self.followed()?;
+        let mut hidden = Vec::new();
+        let mut partial = Vec::new();
+        for (id, missing, gone) in found {
+            if gone {
+                hidden.push(crate::cob_authors::HiddenCob {
+                    id: id.to_string(),
+                    missing,
+                });
+            } else {
+                partial.push(id.to_string());
+            }
+        }
+        let to_follow = self.followed_only(rid)?
+            && hidden
+                .iter()
+                .flat_map(|cob| &cob.missing)
+                .any(|author| !followed(author.did()));
+        Ok(crate::cob_authors::CobHealth {
+            hidden,
+            partial,
+            to_follow,
+        })
+    }
+
+    fn followed_only(&self, rid: identity::RepoId) -> Result<bool, Error> {
+        Ok(matches!(
+            (*self.profile().policies()?).seed_policy(&rid)?,
+            Some(node::policy::SeedPolicy {
+                policy: node::policy::SeedingPolicy::Allow {
+                    scope: node::policy::Scope::Followed
+                },
+                ..
+            })
+        ))
+    }
+
+    /// Fetch `rid` from one seed after another until every issue or patch of
+    /// `kind` can be shown, first following those of `follow` that hidden ones
+    /// miss on a repository that only fetches from followed peers.
+    fn fetch_cob_health(
+        &self,
+        rid: identity::RepoId,
+        kind: crate::cob_authors::CobKind,
+        follow: Vec<identity::Did>,
+    ) -> Result<crate::cob_authors::CobHealthFetch, Error> {
+        let profile = self.profile();
+        let local = profile.public_key;
+        let mut node = radicle::Node::new(profile.home().socket_from_env());
+        if self.followed_only(rid)? {
+            let health = self.cob_health(rid, kind)?;
+            let missing: std::collections::BTreeSet<_> = health
+                .hidden
+                .iter()
+                .flat_map(|cob| &cob.missing)
+                .map(|author| *author.did())
+                .collect();
+            let dids = follow.into_iter().filter(|did| missing.contains(did));
+            self::follow(&mut node, &profile, dids)?;
+        } else if !radicle::node::Handle::is_running(&node) {
+            return Err(Error::NodeNotRunning);
+        }
+        let preferred = profile.config.preferred_seeds.clone();
+        let reached = fetch_from_seeds(node, rid, local, preferred, || {
+            crate::cob_authors::cached(&profile, rid, kind, |key| *key == local)
+                .is_ok_and(|found| found.iter().all(|(_, _, gone)| !gone))
+        });
+        Ok(crate::cob_authors::CobHealthFetch {
+            health: self.cob_health(rid, kind)?,
+            reached,
+        })
+    }
+
     /// Delete the local copy of `rid` and clone it again. Refuses if the
     /// copy holds the user's own namespace, which may exist nowhere else, or
     /// if nothing could fetch it again.
@@ -1233,6 +1449,28 @@ pub trait Repo: Profile {
         repo.remove()?;
         self.seed(rid)
     }
+}
+
+/// Follow `dids`, through the node while it runs so it applies the policy
+/// right away.
+fn follow(
+    node: &mut radicle::Node,
+    profile: &radicle::Profile,
+    dids: impl IntoIterator<Item = identity::Did>,
+) -> Result<(), Error> {
+    use radicle::node::Handle as _;
+
+    if node.is_running() {
+        for did in dids {
+            node.follow(*did, None)?;
+        }
+    } else {
+        let mut policies = profile.policies_mut()?;
+        for did in dids {
+            policies.follow(&did, None)?;
+        }
+    }
+    Ok(())
 }
 
 const SEED_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(9);

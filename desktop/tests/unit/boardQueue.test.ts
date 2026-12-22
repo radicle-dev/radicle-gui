@@ -215,7 +215,7 @@ describe("BoardQueue", () => {
 
     expect(writer.setState.mock.calls).toEqual([[RID, "bbbb", solved, true]]);
     expect(writer.error).toHaveBeenCalledWith(
-      "One move wasn't saved because you don't have permission.",
+      "One move wasn't saved because you don't have permission. If you're assigned, a delegate may need to unassign and assign you again.",
     );
     expect(writer.reload).toHaveBeenCalledTimes(1);
     expect(queue.queued).toEqual([]);

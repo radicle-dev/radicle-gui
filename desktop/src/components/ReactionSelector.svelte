@@ -3,6 +3,7 @@
   import type { Placement } from "@floating-ui/dom";
 
   import { twemoji } from "@app/lib/utils";
+  import { writeBlock } from "@app/lib/writeBlock";
 
   import Icon from "@app/components/Icon.svelte";
   import Popover from "@app/components/Popover.svelte";
@@ -14,6 +15,8 @@
   }
 
   const { reactions, placement, select }: Props = $props();
+
+  const blocked = writeBlock();
 
   const availableReactions = ["👍", "👎", "😄", "🎉", "🙁", "🚀", "👀"];
 </script>
@@ -43,34 +46,36 @@
   }
 </style>
 
-<Popover {placement} popoverPadding="0">
-  {#snippet toggle(onclick)}
-    <span class="global-icon-button" title="React">
-      <Icon name="emoji" {onclick} />
-    </span>
-  {/snippet}
-  {#snippet popover()}
-    <div
-      style:border="1px solid var(--color-border-subtle)"
-      style:border-radius="var(--border-radius-md)"
-      style:display="flex"
-      style:gap="0.5rem"
-      style:align-items="center"
-      style:background-color="var(--color-surface-canvas)">
-      <div class="selector">
-        {#each availableReactions as reaction}
-          {@const lookedUpReaction = reactions?.find(
-            ({ emoji }) => emoji === reaction,
-          )}
-          <button
-            use:twemoji={{ exclude: ["21a9"] }}
-            class:active={Boolean(lookedUpReaction)}
-            onclick={() =>
-              select(lookedUpReaction || { emoji: reaction, authors: [] })}>
-            {reaction}
-          </button>
-        {/each}
+{#if blocked() === undefined}
+  <Popover {placement} popoverPadding="0">
+    {#snippet toggle(onclick)}
+      <span class="global-icon-button" title="React">
+        <Icon name="emoji" {onclick} />
+      </span>
+    {/snippet}
+    {#snippet popover()}
+      <div
+        style:border="1px solid var(--color-border-subtle)"
+        style:border-radius="var(--border-radius-md)"
+        style:display="flex"
+        style:gap="0.5rem"
+        style:align-items="center"
+        style:background-color="var(--color-surface-canvas)">
+        <div class="selector">
+          {#each availableReactions as reaction}
+            {@const lookedUpReaction = reactions?.find(
+              ({ emoji }) => emoji === reaction,
+            )}
+            <button
+              use:twemoji={{ exclude: ["21a9"] }}
+              class:active={Boolean(lookedUpReaction)}
+              onclick={() =>
+                select(lookedUpReaction || { emoji: reaction, authors: [] })}>
+              {reaction}
+            </button>
+          {/each}
+        </div>
       </div>
-    </div>
-  {/snippet}
-</Popover>
+    {/snippet}
+  </Popover>
+{/if}

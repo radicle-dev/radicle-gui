@@ -13,9 +13,10 @@
     label: string;
     icon: ComponentProps<typeof Icon>["name"];
     children: Snippet;
+    disabledReason?: string;
   }
 
-  const { label, icon, children }: Props = $props();
+  const { label, icon, children, disabledReason }: Props = $props();
 
   const menu = getContextMenu();
   const id = Symbol();
@@ -25,6 +26,7 @@
   let panelEl: HTMLDivElement | undefined = $state();
 
   async function show(focusFirst: boolean) {
+    if (disabledReason) return;
     menu.openSubmenu = id;
     if (!focusFirst) return;
     await tick();
@@ -103,6 +105,8 @@
   role="menuitem"
   aria-haspopup="menu"
   aria-expanded={open}
+  aria-disabled={disabledReason !== undefined}
+  title={disabledReason}
   onpointerenter={() => void show(false)}
   onclick={() => void show(false)}
   onkeydown={onTriggerKeydown}>

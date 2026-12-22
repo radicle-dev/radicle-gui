@@ -49,6 +49,7 @@
     patchStatusLabel,
     publicKeyFromDid,
   } from "@app/lib/utils";
+  import { blockedReason, provideWriteBlock } from "@app/lib/writeBlock";
 
   import { announce } from "@app/components/AnnounceSwitch.svelte";
   import Button from "@app/components/Button.svelte";
@@ -60,6 +61,7 @@
   import EditableTitle from "@app/components/EditableTitle.svelte";
   import Icon from "@app/components/Icon.svelte";
   import MergePatchButton from "@app/components/MergePatchButton.svelte";
+  import MissingAuthorsBanner from "@app/components/MissingAuthorsBanner.svelte";
   import NodeId from "@app/components/NodeId.svelte";
   import PatchMetadata from "@app/components/PatchMetadata.svelte";
   import PatchStateButton from "@app/components/PatchStateButton.svelte";
@@ -151,12 +153,19 @@
   const ownDid = $derived(didFromPublicKey(config.publicKey));
   const ownAuthor = $derived({ did: ownDid, alias: config.alias });
 
+  const blocked = $derived(
+    (detail.current.data?.missing.blocking.length ?? 0) > 0,
+  );
+  provideWriteBlock(() => (blocked ? blockedReason("patch") : undefined));
+
   const canEditPatch = $derived(
-    roles.isDelegateOrAuthor(
-      config.publicKey,
-      repo.delegates.map(d => d.did),
-      patch.author.did,
-    ),
+    blocked
+      ? undefined
+      : roles.isDelegateOrAuthor(
+          config.publicKey,
+          repo.delegates.map(d => d.did),
+          patch.author.did,
+        ),
   );
 
   // Deleting drops the COB ref under our own namespace, so peers prune it when
@@ -656,8 +665,6 @@
         rid: repo.rid,
         status: patch.state.status,
       });
-    } catch (error) {
-      console.error("Deleting patch failed", error);
     } finally {
       deleting = false;
     }
@@ -704,10 +711,18 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
+      "banner"
       "title"
       "meta"
       "content";
     column-gap: 2rem;
+  }
+  .banner {
+    grid-area: banner;
+  }
+  /* The diff's chrome has no padding of its own above the header. */
+  .banner.spaced {
+    padding-top: 1.5rem;
   }
   /* The Changes view and a review page do not use `.main` at all: the diff owns
      the scroll and renders the chrome inside its own scroll content, so this
@@ -1270,6 +1285,16 @@
     <!-- Grid children of `.main`, which places them by area — so they cannot be
          bundled with the tab bar, which belongs inside `.content`. -->
     {#snippet patchHeader()}
+      <div
+        class="banner"
+        class:spaced={changesPane &&
+          ((detail.current.data?.missing.authors.length ?? 0) > 0 || blocked)}>
+        <MissingAuthorsBanner
+          rid={repo.rid}
+          kind="patch"
+          id={patch.id}
+          missing={detail.current.data?.missing} />
+      </div>
       <div class="title">
         <PatchStateButton
           selectedState={patch.state}

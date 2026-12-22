@@ -23,6 +23,7 @@
   import { revisionNumbers } from "@app/lib/revisionList";
   import * as router from "@app/lib/router";
   import { authorForNodeId, formatOid, pluralize } from "@app/lib/utils";
+  import { writeBlock } from "@app/lib/writeBlock";
 
   import { announce } from "@app/components/AnnounceSwitch.svelte";
   import BranchChip from "@app/components/BranchChip.svelte";
@@ -86,6 +87,7 @@
     if (!expanded) picking = false;
   });
   let writing = $state(false);
+  const blocked = writeBlock();
   let error: string | undefined = $state();
 
   // The revision the status on screen is of, which lags the selected one
@@ -498,6 +500,8 @@
 {#snippet mergeActions(run: () => Promise<void>)}
   {#if error}
     <span class="error" role="alert">{error}</span>
+  {:else if blocked()}
+    <span class="note">{blocked()}</span>
   {/if}
   <div class="actions">
     {#if confirming}
@@ -523,7 +527,7 @@
       class="merge txt-body-m-medium"
       class:ci-failed={ci === "failed" || splits}
       class:ci-pending={!splits && (ci === "started" || ci === "loading")}
-      disabled={writing}
+      disabled={writing || blocked() !== undefined}
       aria-disabled={!current}
       onclick={() => {
         if (current) mergeOrConfirm(run);
@@ -729,12 +733,14 @@
           </span>
           {#if error}
             <span class="error" role="alert">{error}</span>
+          {:else if blocked()}
+            <span class="note">{blocked()}</span>
           {/if}
           <div class="actions">
             <Button variant="outline" onclick={closeFocused}>Cancel</Button>
             <Button
               variant="secondary"
-              disabled={writing}
+              disabled={writing || blocked() !== undefined}
               onclick={() => {
                 if (current) void rebase(detail.onto);
               }}>

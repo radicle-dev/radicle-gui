@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { deleteErrorMessage } from "@app/lib/deleteError";
+
   import Button from "@app/components/Button.svelte";
   import Icon from "@app/components/Icon.svelte";
   import Popover, { closeFocused } from "@app/components/Popover.svelte";
@@ -27,14 +29,18 @@
 
   let expanded = $state(false);
   let deleting = $state(false);
+  let error: string | undefined = $state(undefined);
 
   async function confirm() {
     deleting = true;
+    error = undefined;
     try {
       await onDelete();
+      closeFocused();
+    } catch (e) {
+      error = deleteErrorMessage(noun, e);
     } finally {
       deleting = false;
-      closeFocused();
     }
   }
 </script>
@@ -59,6 +65,9 @@
   }
   .confirm-delete-note {
     color: var(--color-text-secondary);
+  }
+  .confirm-delete-error {
+    color: var(--color-feedback-error-text);
   }
   .confirm-delete-actions {
     display: flex;
@@ -111,6 +120,11 @@
       <div class="confirm-delete-text">
         <div class="txt-body-m-medium">{question}</div>
         <div class="confirm-delete-note txt-body-m-regular">{note}</div>
+        {#if error}
+          <div class="confirm-delete-error txt-body-m-regular" role="alert">
+            {error}
+          </div>
+        {/if}
       </div>
       <div class="confirm-delete-actions">
         <Button variant="outline" disabled={deleting} onclick={closeFocused}>

@@ -23,6 +23,7 @@
     issueStatusLabel,
     publicKeyFromDid,
   } from "@app/lib/utils";
+  import { blockedReason, provideWriteBlock } from "@app/lib/writeBlock";
 
   import { announce } from "@app/components/AnnounceSwitch.svelte";
   import Button from "@app/components/Button.svelte";
@@ -36,6 +37,7 @@
   import IssueDescription from "@app/components/IssueDescription.svelte";
   import IssueMetadata from "@app/components/IssueMetadata.svelte";
   import IssueStateButton from "@app/components/IssueStateButton.svelte";
+  import MissingAuthorsBanner from "@app/components/MissingAuthorsBanner.svelte";
   import NewerBanner from "@app/components/NewerBanner.svelte";
   import ScrollArea from "@app/components/ScrollArea.svelte";
   import ShareButton from "@app/components/ShareButton.svelte";
@@ -95,12 +97,19 @@
     }
   });
 
+  const blocked = $derived(
+    (detail.current.data?.missing.blocking.length ?? 0) > 0,
+  );
+  provideWriteBlock(() => (blocked ? blockedReason("issue") : undefined));
+
   const canEditIssue = $derived(
-    roles.isDelegateOrAuthor(
-      config.publicKey,
-      repo.delegates.map(delegate => delegate.did),
-      issue.author.did,
-    ),
+    blocked
+      ? undefined
+      : roles.isDelegateOrAuthor(
+          config.publicKey,
+          repo.delegates.map(delegate => delegate.did),
+          issue.author.did,
+        ),
   );
 
   const isOwnIssue = $derived(
@@ -242,7 +251,7 @@
       });
     } catch (error) {
       deleting = false;
-      console.error("Deleting issue failed", error);
+      throw error;
     }
   }
 
@@ -305,9 +314,13 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
+      "banner"
       "title"
       "meta"
       "content";
+  }
+  .banner {
+    grid-area: banner;
   }
   .title {
     grid-area: title;
@@ -374,6 +387,13 @@
 
     <ScrollArea style="flex: 1; min-height: 0;">
       <div class="main">
+        <div class="banner">
+          <MissingAuthorsBanner
+            rid={repo.rid}
+            kind="issue"
+            id={issue.id}
+            missing={detail.current.data?.missing} />
+        </div>
         <div class="title">
           <IssueStateButton
             selectedState={issue.state}

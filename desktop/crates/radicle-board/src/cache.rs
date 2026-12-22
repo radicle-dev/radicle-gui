@@ -26,7 +26,7 @@ use crate::{Board, BoardId, VERSION};
 /// Changes to the evaluator's rules change what a board evaluates to, so
 /// every such change must bump this: rows with an older token are then
 /// evaluated again on read.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 const DB_FILE: &str = "boards.db";
 

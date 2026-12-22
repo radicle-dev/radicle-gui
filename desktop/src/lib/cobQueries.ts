@@ -1,4 +1,7 @@
 import type { ActorInfo } from "@bindings/actor/ActorInfo";
+import type { CobHealth } from "@bindings/cob/CobHealth";
+import type { CobKind } from "@bindings/cob/CobKind";
+import type { CobMissing } from "@bindings/cob/CobMissing";
 import type { Action as IssueAction } from "@bindings/cob/issue/Action";
 import type { Issue } from "@bindings/cob/issue/Issue";
 import type { Operation } from "@bindings/cob/Operation";
@@ -20,6 +23,7 @@ import type { QueryOptions } from "@radicle-gui/ui/lib/query.svelte";
 import { isJobsKey, keys } from "@radicle-gui/core/keys";
 import { get } from "svelte/store";
 
+import { HEALTH_KEY } from "@app/lib/cobHealth";
 import { nodeEvents } from "@app/lib/events";
 import { invoke, jobsByCommit } from "@app/lib/invoke";
 import { queryClient } from "@app/lib/query";
@@ -137,6 +141,39 @@ export interface IssueDetail {
   issue: Issue | undefined;
   activity: Operation<IssueAction>[];
   threads: Thread[];
+  missing: CobMissing;
+}
+
+// `checkFailed`: who is missing couldn't be checked.
+export type CheckedMissing = CobMissing & { checkFailed?: true };
+
+const nobodyMissing: CobMissing = {
+  authors: [],
+  toFollow: false,
+  blocking: [],
+  unverified: false,
+  own: false,
+};
+
+function missingAuthors(
+  rid: string,
+  kind: CobKind,
+  id: string,
+): Promise<CheckedMissing> {
+  return invoke<CobMissing>("cob_missing_authors", {
+    rid,
+    kind,
+    cobId: id,
+  }).catch(error => {
+    console.error("Checking for missing authors failed", error);
+    // What a board or release hides decides what is safe to do with it, so
+    // one that can't be checked counts as unverified.
+    return {
+      ...nobodyMissing,
+      unverified: kind === "board" || kind === "release",
+      checkFailed: true,
+    };
+  });
 }
 
 export function issueDetail(
@@ -149,12 +186,14 @@ export function issueDetail(
       const issue =
         (await invoke<Issue | null>("issue_by_id", { rid, id })) ?? undefined;
       // A deleted issue has no operations left to read.
-      if (!issue) return { issue, activity: [], threads: [] };
-      const [activity, threads] = await Promise.all([
+      if (!issue)
+        return { issue, activity: [], threads: [], missing: nobodyMissing };
+      const [activity, threads, missing] = await Promise.all([
         invoke<Operation<IssueAction>[]>("activity_by_issue", { rid, id }),
         invoke<Thread[] | null>("comment_threads_by_issue_id", { rid, id }),
+        missingAuthors(rid, "issue", id),
       ]);
-      return { issue, activity, threads: threads ?? [] };
+      return { issue, activity, threads: threads ?? [], missing };
     },
   };
 }
@@ -164,6 +203,7 @@ export interface PatchDetail {
   patch: Patch | undefined;
   revisions: Revision[];
   activity: Operation<PatchAction>[];
+  missing: CobMissing;
 }
 
 export function patchDetail(
@@ -176,12 +216,14 @@ export function patchDetail(
       const patch =
         (await invoke<Patch | null>("patch_by_id", { rid, id })) ?? undefined;
       // A deleted patch has no operations left to read.
-      if (!patch) return { patch, revisions: [], activity: [] };
-      const [revisions, activity] = await Promise.all([
+      if (!patch)
+        return { patch, revisions: [], activity: [], missing: nobodyMissing };
+      const [revisions, activity, missing] = await Promise.all([
         invoke<Revision[] | null>("revisions_by_patch", { rid, id }),
         invoke<Operation<PatchAction>[]>("activity_by_patch", { rid, id }),
+        missingAuthors(rid, "patch", id),
       ]);
-      return { patch, revisions: revisions ?? [], activity };
+      return { patch, revisions: revisions ?? [], activity, missing };
     },
   };
 }
@@ -212,4 +254,43 @@ export function enterRepo(rid: string | undefined): void {
       refetchType: "none",
     });
   }
+}
+
+export function cobHealth(rid: string, kind: CobKind): QueryOptions<CobHealth> {
+  return {
+    queryKey: [
+      ...(kind === "patch" ? keys.patches(rid) : keys.issues(rid)),
+      HEALTH_KEY,
+    ],
+    queryFn: () => invoke<CobHealth>("cob_health", { rid, kind }),
+  };
+}
+
+export function cacheRebuilding(
+  rid: string,
+  kind: CobKind,
+): QueryOptions<boolean> {
+  return {
+    queryKey: [
+      ...(kind === "patch" ? keys.patches(rid) : keys.issues(rid)),
+      "rebuilding",
+    ],
+    queryFn: () => invoke<boolean>("cache_rebuilding", { rid, kind }),
+  };
+}
+
+// Boards and releases load their missing authors beside their content, under
+// a key that their writes and fetches refresh.
+export function cobMissing(
+  rid: string,
+  kind: "board" | "release",
+  id: string,
+): QueryOptions<CheckedMissing> {
+  return {
+    queryKey:
+      kind === "release"
+        ? [...keys.release(rid, id), "missing"]
+        : [...keys.boards(rid), id, "missing"],
+    queryFn: () => missingAuthors(rid, kind, id),
+  };
 }

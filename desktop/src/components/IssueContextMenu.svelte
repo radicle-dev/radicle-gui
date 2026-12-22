@@ -11,6 +11,7 @@
   import * as roles from "@app/lib/roles";
   import { serialEdits } from "@app/lib/serialEdits";
   import { publicKeyFromDid } from "@app/lib/utils";
+  import { listWriteBlock } from "@app/lib/writeBlock";
 
   import { announce } from "@app/components/AnnounceSwitch.svelte";
   import CobMetadataSubmenus from "@app/components/CobMetadataSubmenus.svelte";
@@ -57,7 +58,16 @@
 
   const enqueue = serialEdits("Editing issue failed");
 
+  // Unknown until checked, which is quick; heartwood refuses the write anyway.
+  let blockedReason: string | undefined = $state();
+  $effect(() => {
+    void listWriteBlock(repo.rid, "issue", issue.id).then(reason => {
+      blockedReason = reason;
+    });
+  });
+
   function edit(action: Action) {
+    if (blockedReason) return;
     const args = {
       rid: repo.rid,
       cobId: issue.id,
@@ -93,6 +103,8 @@
       <button
         class="menu-item"
         role="menuitem"
+        aria-disabled={blockedReason !== undefined}
+        title={blockedReason}
         onclick={() =>
           edit({
             type: "lifecycle",
@@ -104,6 +116,8 @@
       <button
         class="menu-item"
         role="menuitem"
+        aria-disabled={blockedReason !== undefined}
+        title={blockedReason}
         onclick={() =>
           edit({
             type: "lifecycle",
@@ -116,6 +130,8 @@
       <button
         class="menu-item"
         role="menuitem"
+        aria-disabled={blockedReason !== undefined}
+        title={blockedReason}
         onclick={() => edit({ type: "lifecycle", state: { status: "open" } })}>
         <Icon name="issue" />
         Reopen
@@ -129,7 +145,8 @@
       assignees={issue.assignees}
       candidates={repo.delegates}
       {labelSuggestions}
-      {edit} />
+      {edit}
+      disabledReason={blockedReason} />
     <div class="menu-separator"></div>
   {/if}
   <button

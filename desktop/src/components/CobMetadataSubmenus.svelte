@@ -15,19 +15,26 @@
     candidates: Author[];
     labelSuggestions: string[];
     edit: (action: MetadataAction) => void;
+    disabledReason?: string;
   }
 
-  const { labels, assignees, candidates, labelSuggestions, edit }: Props =
-    $props();
+  const {
+    labels,
+    assignees,
+    candidates,
+    labelSuggestions,
+    edit,
+    disabledReason,
+  }: Props = $props();
 </script>
 
-<ContextSubmenu label="Labels" icon="label">
+<ContextSubmenu label="Labels" icon="label" {disabledReason}>
   <LabelsSubmenu
     {labels}
     suggestions={labelSuggestions}
     save={labels => edit({ type: "label", labels })} />
 </ContextSubmenu>
-<ContextSubmenu label="Assign" icon="avatar-incognito">
+<ContextSubmenu label="Assign" icon="avatar-incognito" {disabledReason}>
   <AssigneesSubmenu
     {assignees}
     {candidates}

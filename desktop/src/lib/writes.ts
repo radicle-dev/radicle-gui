@@ -4,10 +4,12 @@ import { keys } from "@radicle-gui/core/keys";
 import { affectedKeys, cobTypes } from "@radicle-gui/core/refUpdates";
 
 const { issue: ISSUE, patch: PATCH } = cobTypes;
+const COB_TYPES: Record<string, string> = cobTypes;
 
 interface WriteArgs {
   rid?: unknown;
   cobId?: unknown;
+  kind?: unknown;
   new?: { id?: unknown };
   args?: { rid?: unknown };
 }
@@ -60,6 +62,8 @@ export const mappedWrites = [
   "clean",
   "fetch_unloadable_repo",
   "reclone_unloadable_repo",
+  "fetch_cob_authors",
+  "fetch_cob_health",
   "clear_notifications",
   "create_actor",
   ...actorWrites,
@@ -75,7 +79,13 @@ export function writtenKeys(
   args: unknown,
   result: unknown,
 ): Key[] {
-  const { rid, cobId, new: created, args: nested } = (args ?? {}) as WriteArgs;
+  const {
+    rid,
+    cobId,
+    kind,
+    new: created,
+    args: nested,
+  } = (args ?? {}) as WriteArgs;
   const cob = (type: string, id: unknown) =>
     typeof rid === "string" && typeof id === "string"
       ? affectedKeys({ rid, refs: [`refs/cobs/${type}/${id}`] })
@@ -84,6 +94,13 @@ export function writtenKeys(
   switch (cmd) {
     case "create_issue":
       return cob(ISSUE, (result as { id?: unknown } | undefined)?.id);
+    // Not the whole repository: that would also reload its jobs.
+    case "fetch_cob_health":
+      return typeof rid === "string"
+        ? [kind === "patch" ? keys.patches(rid) : keys.issues(rid)]
+        : [];
+    case "fetch_cob_authors":
+      return cob(COB_TYPES[String(kind)] ?? ISSUE, cobId);
     case "edit_issue":
     case "delete_issue":
       return cob(ISSUE, cobId);

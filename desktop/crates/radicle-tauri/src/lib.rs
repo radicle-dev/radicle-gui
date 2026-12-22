@@ -1,3 +1,4 @@
+mod auto_restore;
 mod commands;
 mod db_changes;
 mod ref_updates;
@@ -191,6 +192,11 @@ pub fn run() {
             repo::unloadable_repo,
             repo::fetch_unloadable_repo,
             repo::reclone_unloadable_repo,
+            repo::cob_missing_authors,
+            repo::fetch_cob_authors,
+            repo::cob_health,
+            repo::cache_rebuilding,
+            repo::fetch_cob_health,
             repo::unseed,
             startup::startup,
             startup::version,

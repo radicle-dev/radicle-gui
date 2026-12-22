@@ -12,6 +12,7 @@
   import { motion } from "@app/lib/motion";
   import { formatAnchor } from "@app/lib/pierreComments";
   import { isPublishableReview, verdictBadge } from "@app/lib/utils";
+  import { writeBlock } from "@app/lib/writeBlock";
 
   import { announce } from "@app/components/AnnounceSwitch.svelte";
   import Button from "@app/components/Button.svelte";
@@ -224,8 +225,12 @@
     }
   }
 
+  const blocked = writeBlock();
   const publishDisabled = $derived(
-    publishing || alreadyReviewed || !isPublishableReview(verdict, summary),
+    publishing ||
+      alreadyReviewed ||
+      blocked() !== undefined ||
+      !isPublishableReview(verdict, summary),
   );
   const summaryRequired = $derived(verdict === undefined);
 </script>
@@ -752,11 +757,12 @@
         <!-- Wrapper carries the title: a disabled <button> won't show one. -->
         <span
           class="publish-wrap"
-          title={alreadyReviewed
-            ? "You already published a review of this revision, and the protocol keeps one review per author per revision. Comment on the changes directly to add to it."
-            : summaryRequired && summary.trim() === ""
-              ? "Review summary required"
-              : undefined}>
+          title={blocked() ??
+            (alreadyReviewed
+              ? "You already published a review of this revision, and the protocol keeps one review per author per revision. Comment on the changes directly to add to it."
+              : summaryRequired && summary.trim() === ""
+                ? "Review summary required"
+                : undefined)}>
           <button
             class="verdict-btn txt-body-m-medium {verdictColorClass}"
             disabled={publishDisabled}

@@ -13,6 +13,7 @@
   import { invoke } from "@app/lib/invoke";
   import { matchesShortcut } from "@app/lib/shortcuts.svelte";
   import * as utils from "@app/lib/utils";
+  import { writeBlock } from "@app/lib/writeBlock";
 
   import Button from "@app/components/Button.svelte";
   import Icon from "@app/components/Icon.svelte";
@@ -110,10 +111,12 @@
       ? submitActiveVariant
       : submitVariant,
   );
+  const blocked = writeBlock();
   const submitDisabled = $derived(
     !isValid() ||
       submitInProgress ||
       disableSubmit ||
+      blocked() !== undefined ||
       (disallowEmptyBody && body.trim() === ""),
   );
 
@@ -275,6 +278,7 @@
   );
 
   function submitFn() {
+    if (submitDisabled) return;
     void activeSubmit
       .submit({ comment: body, embeds })
       .then(() => (preview = false))
@@ -531,7 +535,7 @@
           <div class="split-submit">
             <Button
               variant={effectiveSubmitVariant}
-              title={emptyBodyTooltip}
+              title={blocked() ?? emptyBodyTooltip}
               disabled={submitDisabled}
               onclick={submitFn}>
               {#if submitInProgress}
@@ -611,7 +615,7 @@
         {:else}
           <Button
             variant={effectiveSubmitVariant}
-            title={emptyBodyTooltip}
+            title={blocked() ?? emptyBodyTooltip}
             disabled={submitDisabled}
             onclick={submitFn}>
             {#if submitInProgress}

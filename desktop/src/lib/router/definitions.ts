@@ -111,6 +111,7 @@ export function isLoadedRepoRoute(
   route: LoadedRoute,
 ): route is LoadedRepoRoute {
   return (
+    route.resource === "repo.unverifiable" ||
     route.resource === "repo.board" ||
     route.resource === "repo.home" ||
     route.resource === "repo.commits" ||

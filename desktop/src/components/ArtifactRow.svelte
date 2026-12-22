@@ -41,6 +41,8 @@
     seeding: boolean;
     /** The endpoint the node serves on, while it runs. */
     ownLocation: string | undefined;
+    /** Some changes to the release can't be verified, or "checking" until known. */
+    unverified: boolean | "checking";
     onChange: () => Promise<void>;
   }
 
@@ -53,6 +55,7 @@
     cidLabel,
     seeding,
     ownLocation,
+    unverified,
     onChange,
   }: Props = $props();
 
@@ -772,6 +775,7 @@
         {artifact}
         {delegateIds}
         {seeding}
+        {unverified}
         onDownloaded={onChange}
         {releaseId}
         {rid} />

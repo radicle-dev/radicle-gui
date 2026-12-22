@@ -240,6 +240,64 @@ pub async fn fetch_unloadable_repo(
 }
 
 #[tauri::command]
+pub async fn cob_missing_authors(
+    app: tauri::AppHandle,
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+    kind: types::cob_authors::CobKind,
+    cob_id: radicle::git::Oid,
+) -> Result<types::cob_authors::CobMissing, Error> {
+    let state = (*ctx).clone();
+    let missing = blocking(ctx, move |ctx| ctx.cob_missing_authors(rid, kind, cob_id)).await?;
+    if missing.unverified {
+        crate::auto_restore::request(&app, &state, rid, kind, cob_id);
+    }
+    Ok(missing)
+}
+
+#[tauri::command]
+pub async fn fetch_cob_authors(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+    kind: types::cob_authors::CobKind,
+    cob_id: radicle::git::Oid,
+    follow: Vec<radicle::identity::Did>,
+) -> Result<types::cob_authors::CobAuthorsFetch, Error> {
+    blocking(ctx, move |ctx| {
+        ctx.fetch_cob_authors(rid, kind, cob_id, follow)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cob_health(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+    kind: types::cob_authors::CobKind,
+) -> Result<types::cob_authors::CobHealth, Error> {
+    blocking(ctx, move |ctx| ctx.cob_health(rid, kind)).await
+}
+
+#[tauri::command]
+pub fn cache_rebuilding(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+    kind: types::cob_authors::CobKind,
+) -> bool {
+    ctx.cache_rebuilding(rid, kind)
+}
+
+#[tauri::command]
+pub async fn fetch_cob_health(
+    ctx: tauri::State<'_, AppState>,
+    rid: RepoId,
+    kind: types::cob_authors::CobKind,
+    follow: Vec<radicle::identity::Did>,
+) -> Result<types::cob_authors::CobHealthFetch, Error> {
+    blocking(ctx, move |ctx| ctx.fetch_cob_health(rid, kind, follow)).await
+}
+
+#[tauri::command]
 pub async fn reclone_unloadable_repo(
     ctx: tauri::State<'_, AppState>,
     rid: RepoId,

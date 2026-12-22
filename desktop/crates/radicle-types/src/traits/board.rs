@@ -259,10 +259,10 @@ fn valid_name(name: &str) -> Result<&str, Error> {
     Ok(name)
 }
 
-/// The latest operation in which a delegate assigned `me` to the card's issue,
-/// for when neither delegation nor authorship lets us move the card.
-fn assignment<R: ReadRepository + cob::Store>(
-    repo: &R,
+// The latest operation of the card's issue that proves a delegate assigned
+// `me`, as the board's evaluation checks it.
+fn assignment(
+    repo: &radicle::storage::git::Repository,
     card: &radicle_board::Card,
     me: &Did,
 ) -> Option<Oid> {
@@ -276,15 +276,11 @@ fn assignment<R: ReadRepository + cob::Store>(
     if Did::from(ops.first().author) == *me {
         return None;
     }
+    let author = **me;
 
     ops.into_iter()
+        .rev()
         .filter(|op: &Op<Vec<u8>>| {
-            op.identity_doc(repo)
-                .ok()
-                .flatten()
-                .is_some_and(|doc| doc.is_delegate(&Did::from(op.author)))
-        })
-        .filter(|op| {
             op.actions.iter().any(|bytes| {
                 matches!(
                     serde_json::from_slice::<cob::issue::Action>(bytes),
@@ -293,7 +289,7 @@ fn assignment<R: ReadRepository + cob::Store>(
             })
         })
         .map(|op| op.id)
-        .last()
+        .find(|id| radicle_board::proves_assignment(&card.oid, id, &author, repo))
 }
 
 #[cfg(test)]

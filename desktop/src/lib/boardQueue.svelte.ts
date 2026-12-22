@@ -11,6 +11,7 @@ import {
   cardKey,
   isUnchanged,
 } from "@app/lib/board";
+import { refusedEditMessage } from "@app/lib/writeBlock";
 
 export const FLUSH_DELAY_MS = 2500;
 
@@ -30,7 +31,10 @@ export interface BoardWriter {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return (
+    refusedEditMessage(error) ??
+    (error instanceof Error ? error.message : String(error))
+  );
 }
 
 // Changes wait until nothing has changed for a moment, so a burst becomes one
@@ -113,13 +117,17 @@ export class BoardQueue {
         try {
           const cards = await this.#writer.update(batch, announcing);
           rejected = cards.map(cardKey);
+          // An assignment written by an older version of Radicle doesn't
+          // count, so an assignee may need to be assigned again.
+          const reassign =
+            " If you're assigned, a delegate may need to unassign and assign you again.";
           if (cards.length === 1) {
             this.#writer.error(
-              "One move wasn't saved because you don't have permission.",
+              `One move wasn't saved because you don't have permission.${reassign}`,
             );
           } else if (cards.length > 1) {
             this.#writer.error(
-              `${cards.length} moves weren't saved because you don't have permission.`,
+              `${cards.length} moves weren't saved because you don't have permission.${reassign}`,
             );
           }
         } catch (error) {

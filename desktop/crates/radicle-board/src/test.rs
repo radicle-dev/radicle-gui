@@ -1448,11 +1448,11 @@ mod cache {
         let cached = Boards::open_cached(&*repo, ReadOnly, &path).unwrap();
         let token = head_token(&tips(&repo));
         let (format, tips) = token.split_once(':').unwrap();
-        assert_eq!(format, format!("v{}.{}", 5, crate::VERSION));
+        assert_eq!(format, format!("v{}.{}", 6, crate::VERSION));
 
         for stale in [
-            format!("v4.{}:{tips}", crate::VERSION),
-            format!("v5.0:{tips}"),
+            format!("v5.{}:{tips}", crate::VERSION),
+            format!("v6.0:{tips}"),
         ] {
             tamper(&path, &repo, &id, &stale);
             assert_eq!(cached.get(&id).unwrap().unwrap().name(), "Roadmap");

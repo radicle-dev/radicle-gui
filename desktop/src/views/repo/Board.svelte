@@ -12,7 +12,7 @@
   import type { RepoInfo } from "@bindings/repo/RepoInfo";
 
   import { keys } from "@radicle-gui/core/keys";
-  import { onInvalidate } from "@radicle-gui/ui/lib/query.svelte";
+  import { createQuery, onInvalidate } from "@radicle-gui/ui/lib/query.svelte";
   import { onDestroy, untrack } from "svelte";
   import { flip } from "svelte/animate";
   import { cubicOut } from "svelte/easing";
@@ -58,6 +58,7 @@
     visibleColumns,
   } from "@app/lib/boardView";
   import { flushBeforeClose } from "@app/lib/closeFlush";
+  import { cobMissing } from "@app/lib/cobQueries";
   import { nodeRunning } from "@app/lib/events";
   import { invoke } from "@app/lib/invoke";
   import { show } from "@app/lib/modal";
@@ -67,6 +68,7 @@
   import * as router from "@app/lib/router";
   import type { SidebarData } from "@app/lib/router/definitions";
   import { useShortcuts } from "@app/lib/shortcuts.svelte";
+  import { refusedEditMessage } from "@app/lib/writeBlock";
 
   import { announce } from "@app/components/AnnounceSwitch.svelte";
   import BoardCard from "@app/components/BoardCard.svelte";
@@ -76,6 +78,7 @@
   import Button from "@app/components/Button.svelte";
   import ContextMenu from "@app/components/ContextMenu.svelte";
   import Icon from "@app/components/Icon.svelte";
+  import MissingAuthorsBanner from "@app/components/MissingAuthorsBanner.svelte";
   import Popover from "@app/components/Popover.svelte";
   import ScrollArea from "@app/components/ScrollArea.svelte";
   import TextInput from "@app/components/TextInput.svelte";
@@ -116,6 +119,10 @@
   let issues: Issue[] = $derived(initialIssues);
   let patches: Patch[] = $derived(initialPatches);
   const board = $derived(boards.find(b => b.id === selected) ?? boards[0]);
+  const missingQuery = createQuery(queryClient, () => ({
+    ...cobMissing(repo.rid, "board", board?.id ?? ""),
+    enabled: board !== undefined,
+  }));
 
   let saveError: string | undefined = $state();
 
@@ -583,6 +590,8 @@
       }
     } catch (error) {
       console.error("Setting the priority failed", error);
+      const refused = refusedEditMessage(error);
+      if (refused) saveError = `The priority couldn't be set. ${refused}`;
     } finally {
       await reload();
     }
@@ -1133,6 +1142,9 @@
   .no-board .hint {
     color: var(--color-text-tertiary);
   }
+  .missing:not(:empty) {
+    padding: 0.5rem 1rem 0;
+  }
   .notice {
     display: flex;
     align-items: center;
@@ -1364,6 +1376,16 @@
             <Icon name="close" />
           </Button>
         </div>
+      </div>
+    {/if}
+
+    {#if board}
+      <div class="missing">
+        <MissingAuthorsBanner
+          rid={repo.rid}
+          kind="board"
+          id={board.id}
+          missing={missingQuery.current.data} />
       </div>
     {/if}
 

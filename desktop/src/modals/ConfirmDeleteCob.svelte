@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
 
+  import { deleteErrorMessage } from "@app/lib/deleteError";
+
   import Icon from "@app/components/Icon.svelte";
   import ConfirmModal from "@app/modals/ConfirmModal.svelte";
 
@@ -36,7 +38,7 @@
   icon="trash"
   label="Delete"
   busyLabel="Deleting…"
-  describeError={() => `Could not delete the ${noun}.`}
+  describeError={error => deleteErrorMessage(noun, error)}
   {confirm}>
   {#snippet body()}
     <div class="cob txt-overflow">

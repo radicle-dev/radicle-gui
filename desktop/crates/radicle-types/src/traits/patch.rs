@@ -206,6 +206,8 @@ pub trait PatchesMut: Profile {
         rid: identity::RepoId,
         on_event: impl Fn(cobs::CacheEvent) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        let _rebuilding =
+            crate::cob_authors::Rebuilding::start(rid, crate::cob_authors::CobKind::Patch);
         let profile = self.profile();
         let repo = profile.storage.repository(rid)?;
         let signer = profile.signer()?;

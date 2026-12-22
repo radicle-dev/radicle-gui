@@ -25,6 +25,8 @@
     releaseId: string;
     rid: string;
     seeding: boolean;
+    // "checking" until we know whether every change can be verified.
+    unverified: boolean | "checking";
     onDownloaded: () => void;
   }
 
@@ -34,6 +36,7 @@
     releaseId,
     rid,
     seeding,
+    unverified,
     onDownloaded,
   }: Props = $props();
 
@@ -252,10 +255,14 @@
     <Button
       {onclick}
       styleHeight="1.75rem"
-      disabled={!downloadable}
-      title={downloadable
-        ? undefined
-        : "This artifact has no location to download from"}>
+      disabled={!downloadable || unverified !== false}
+      title={unverified === "checking"
+        ? "Checking that every change to this release can be verified"
+        : unverified
+          ? "Some changes by this artifact's author or a delegate can't be verified, and one of them may redact it. Fetch what's missing first."
+          : downloadable
+            ? undefined
+            : "This artifact has no location to download from"}>
       <Icon name="download" />{downloadLabel}
     </Button>
   {/snippet}

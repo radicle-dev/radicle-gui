@@ -29,9 +29,13 @@ function corruptCache(
   db.close();
 }
 
+// The warning sits in the top bar and explains itself in a popover.
 async function rebuild(page: Page, command: string) {
-  const warning = page.getByText("There's a problem with your COB cache");
-  await expect(warning).toBeVisible();
+  const warning = page.getByRole("button", { name: "Cache out of date" });
+  await warning.click();
+  await expect(
+    page.getByText("There's a problem with your COB cache"),
+  ).toBeVisible();
   await waitForCommand(page, command, () =>
     page.getByRole("button", { name: "Rebuild cache" }).click(),
   );

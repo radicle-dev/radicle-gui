@@ -1,5 +1,6 @@
 import type { Board } from "@bindings/cob/board/Board";
 import type { PatchLink } from "@bindings/cob/board/PatchLink";
+import type { CobMissing } from "@bindings/cob/CobMissing";
 import type { Action as IssueAction } from "@bindings/cob/issue/Action";
 import type { Issue } from "@bindings/cob/issue/Issue";
 import type { Operation } from "@bindings/cob/Operation";
@@ -279,7 +280,23 @@ export type RepoRoute =
   | RepoPatchesRoute
   | RepoReleaseRoute
   | RepoReleasesRoute;
+// An issue or patch the cache still lists, none of whose changes can be
+// verified, so there is nothing to show. It keeps the route of the issue or
+// patch, so the page reloads into it once fetching repairs it.
+export interface LoadedRepoUnverifiableRoute {
+  resource: "repo.unverifiable";
+  params: {
+    repo: RepoInfo;
+    config: Config;
+    sidebarData: SidebarData;
+    kind: "issue" | "patch";
+    id: string;
+    missing: CobMissing;
+  };
+}
+
 export type LoadedRepoRoute =
+  | LoadedRepoUnverifiableRoute
   | LoadedRepoBoardRoute
   | LoadedRepoHomeRoute
   | LoadedRepoCommitsRoute
@@ -292,7 +309,59 @@ export type LoadedRepoRoute =
   | LoadedRepoReleaseRoute
   | LoadedRepoReleasesRoute;
 
+// Reading an object fails when none of its changes can be verified. That is a
+// page of its own rather than an error.
+async function unverifiable(
+  rid: string,
+  kind: "issue" | "patch",
+  id: string,
+  error: unknown,
+): Promise<LoadedRepoUnverifiableRoute> {
+  const missing = await invoke<CobMissing>("cob_missing_authors", {
+    rid,
+    kind,
+    cobId: id,
+  }).catch(() => undefined);
+  if (!missing?.unverified) throw error;
+  const [sidebarData, repo] = await Promise.all([
+    loadSidebarData(),
+    load(repoInfo(rid)),
+  ]);
+  return {
+    resource: "repo.unverifiable",
+    params: {
+      repo,
+      config: sidebarData.config,
+      sidebarData,
+      kind,
+      id,
+      missing,
+    },
+  };
+}
+
 export async function loadPatch(
+  route: RepoPatchRoute,
+  previousLoaded?: LoadedRoute,
+): Promise<
+  LoadedRepoPatchRoute | LoadedRepoPatchesRoute | LoadedRepoUnverifiableRoute
+> {
+  let loaded;
+  try {
+    loaded = await loadPatchDetail(route, previousLoaded);
+  } catch (error) {
+    return unverifiable(route.rid, "patch", route.patch, error);
+  }
+  // A rebuilt cache leaves out a patch none of whose changes verify.
+  if (loaded.resource === "repo.patches") {
+    return unverifiable(route.rid, "patch", route.patch, undefined).catch(
+      () => loaded,
+    );
+  }
+  return loaded;
+}
+
+async function loadPatchDetail(
   route: RepoPatchRoute,
   previousLoaded?: LoadedRoute,
 ): Promise<LoadedRepoPatchRoute | LoadedRepoPatchesRoute> {
@@ -509,6 +578,26 @@ export async function loadIdentity(
 }
 
 export async function loadIssue(
+  route: RepoIssueRoute,
+): Promise<
+  LoadedRepoIssueRoute | LoadedRepoIssuesRoute | LoadedRepoUnverifiableRoute
+> {
+  let loaded;
+  try {
+    loaded = await loadIssueDetail(route);
+  } catch (error) {
+    return unverifiable(route.rid, "issue", route.issue, error);
+  }
+  // A rebuilt cache leaves out an issue none of whose changes verify.
+  if (loaded.resource === "repo.issues") {
+    return unverifiable(route.rid, "issue", route.issue, undefined).catch(
+      () => loaded,
+    );
+  }
+  return loaded;
+}
+
+async function loadIssueDetail(
   route: RepoIssueRoute,
 ): Promise<LoadedRepoIssueRoute | LoadedRepoIssuesRoute> {
   const [sidebarData, repo, { issue, activity, threads }] = await Promise.all([

@@ -198,6 +198,11 @@
   .menu :global(.menu-item[aria-expanded="true"]) {
     background-color: var(--color-surface-subtle);
   }
+  .menu :global(.menu-item[aria-disabled="true"]) {
+    cursor: default;
+    color: var(--color-text-tertiary);
+    background-color: transparent;
+  }
   .menu :global(.menu-item:focus-visible) {
     outline: none;
   }

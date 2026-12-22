@@ -23,6 +23,7 @@
   import Label from "@app/components/Label.svelte";
   import NodeId from "@app/components/NodeId.svelte";
   import ReviewSummary from "@app/components/ReviewSummary.svelte";
+  import UnverifiedChip from "@app/components/UnverifiedChip.svelte";
 
   interface Props {
     contextActive?: boolean;
@@ -30,11 +31,20 @@
     oncontextmenu?: (event: MouseEvent) => void;
     patch: Patch;
     rid: string;
+    // Some of its changes are hidden.
+    unverified?: boolean;
     status: PatchStatus | undefined;
   }
 
-  const { contextActive, focussed, oncontextmenu, patch, rid, status }: Props =
-    $props();
+  const {
+    contextActive,
+    focussed,
+    oncontextmenu,
+    patch,
+    rid,
+    status,
+    unverified,
+  }: Props = $props();
 
   // Drafts belong to an identity, so the marker has to know who is signed in.
   // Until the config arrives the marker stays off rather than showing someone
@@ -94,6 +104,9 @@
     </span>
   {/snippet}
   {#snippet badges()}
+    {#if unverified}
+      <UnverifiedChip noun="patch" />
+    {/if}
     {#if hasDraftReview}
       <div
         class="txt-body-m-regular"

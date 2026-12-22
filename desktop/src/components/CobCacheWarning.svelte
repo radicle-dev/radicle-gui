@@ -3,7 +3,9 @@
 
   import Button from "@app/components/Button.svelte";
   import Icon from "@app/components/Icon.svelte";
+  import Popover from "@app/components/Popover.svelte";
   import Spinner from "@app/components/Spinner.svelte";
+  import WarningChip from "@app/components/WarningChip.svelte";
 
   interface Props {
     noun: string;
@@ -15,48 +17,57 @@
 </script>
 
 <style>
-  .container {
-    padding: 1rem;
-  }
-  .banner {
+  .details {
     display: flex;
-    align-items: center;
-    gap: 1rem;
-    padding: 0.25rem 0.5rem;
-    overflow: hidden;
-    border: 1px solid var(--color-feedback-warning-border);
+    flex-direction: column;
+    gap: 0.75rem;
+    width: 24rem;
+    padding: 1rem;
     border-radius: var(--border-radius-md);
-    background-color: var(--color-feedback-warning-bg);
+    border: 1px solid var(--color-border-subtle);
+    background-color: var(--color-surface-canvas);
+    color: var(--color-text-primary);
   }
-  .action {
-    margin-left: auto;
+  .actions {
+    display: flex;
   }
 </style>
 
-<div class="container">
-  <div class="banner">
-    <div class="txt-overflow txt-body-m-regular global-flex">
-      <Icon name="warning" />
-      <span class="txt-overflow">
+<Popover placement="bottom-end">
+  {#snippet toggle(onclick)}
+    <WarningChip {onclick} title="Your COB cache is out of date">
+      {#if cacheState?.event === "started" || cacheState?.event === "progress"}
+        Rebuilding cache
+        <Spinner />
+      {:else if cacheState?.event === "finished"}
+        Cache rebuilt
+      {:else}
+        Cache out of date
+      {/if}
+    </WarningChip>
+  {/snippet}
+  {#snippet popover()}
+    <div class="details txt-body-m-regular">
+      <span>
         There's a problem with your COB cache, so some {noun} may not be displayed.
         You can rebuild the cache to resolve this.
       </span>
+      <div class="actions">
+        <Button
+          variant="secondary"
+          onclick={onRebuild}
+          disabled={cacheState !== undefined}>
+          {#if cacheState?.event === "started" || cacheState?.event === "progress"}
+            Rebuilding
+            <Spinner />
+          {:else if cacheState?.event === "finished"}
+            Done
+            <Icon name="checkmark" />
+          {:else}
+            Rebuild cache
+          {/if}
+        </Button>
+      </div>
     </div>
-    <div class="action">
-      <Button
-        variant="naked"
-        onclick={onRebuild}
-        disabled={cacheState !== undefined}>
-        {#if cacheState?.event === "started" || cacheState?.event === "progress"}
-          Rebuilding
-          <Spinner />
-        {:else if cacheState?.event === "finished"}
-          Done
-          <Icon name="checkmark" />
-        {:else}
-          Rebuild cache
-        {/if}
-      </Button>
-    </div>
-  </div>
-</div>
+  {/snippet}
+</Popover>
