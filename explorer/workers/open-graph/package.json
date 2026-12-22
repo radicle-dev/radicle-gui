@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@resvg/resvg-wasm": "^2.6.0",
-    "satori": "^0.10.13"
+    "satori": "^0.65.0"
   },
   "devDependencies": {
     "wrangler": "^4"

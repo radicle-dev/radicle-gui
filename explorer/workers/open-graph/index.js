@@ -1,4 +1,5 @@
-import satori from "satori";
+import satori, { init as initSatori } from "satori/standalone";
+import layoutWasm from "satori/layout.wasm";
 import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import resvgWasm from "@resvg/resvg-wasm/index_bg.wasm";
 import bootonRegular from "./Booton-Regular.ttf";
@@ -31,7 +32,10 @@ let forestDataUri = null;
 
 function ensureInit() {
   if (!initPromise) {
-    initPromise = initWasm(resvgWasm).then(() => {
+    initPromise = Promise.all([
+      initWasm(resvgWasm),
+      initSatori(layoutWasm),
+    ]).then(() => {
       font = [
         { name: "Booton", data: bootonRegular, weight: 400, style: "normal" },
         { name: "Booton", data: bootonSemiBold, weight: 600, style: "normal" },
@@ -791,7 +795,12 @@ function el(tag, style, ...children) {
   return {
     type: tag,
     props: {
-      style: { display: "flex", fontFamily: "Booton", ...style },
+      style: {
+        display: "flex",
+        boxSizing: "border-box",
+        fontFamily: "Booton",
+        ...style,
+      },
       children:
         flat.length === 0 ? undefined : flat.length === 1 ? flat[0] : flat,
     },
@@ -1007,6 +1016,7 @@ function nodeCard(host, node, stats) {
             props: {
               style: {
                 display: "flex",
+                boxSizing: "border-box",
                 color: "#1C77FF",
                 backgroundColor: "rgba(28, 119, 255, 0.10)",
                 fontFamily: "Booton",
@@ -1138,6 +1148,7 @@ function userCard(host, did, identity) {
             props: {
               style: {
                 display: "flex",
+                boxSizing: "border-box",
                 color: "#1C77FF",
                 backgroundColor: "rgba(28, 119, 255, 0.10)",
                 fontFamily: "Booton",
