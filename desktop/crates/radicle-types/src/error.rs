@@ -296,8 +296,19 @@ impl From<radicle_board::UpdateError> for Error {
 }
 
 impl Error {
+    /// Whether the COB cache is held by another process, such as one
+    /// migrating it: SQLITE_BUSY or SQLITE_LOCKED, with or without an
+    /// extended code.
+    pub fn is_cache_busy(&self) -> bool {
+        matches!(
+            self,
+            Error::Cache(radicle::cob::cache::Error::Internal(err))
+                if err.code.is_some_and(|code| matches!(code & 0xff, 5 | 6))
+        )
+    }
+
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Error::ProjectError(radicle::identity::project::ProjectError::Name(_)) => {
                 "ProjectError.InvalidName"
@@ -331,7 +342,13 @@ impl Error {
             )))
             | Error::Patch(radicle::patch::Error::Store(radicle::cob::store::Error::Update(
                 radicle::cob::error::Update::PrunedTip { .. },
-            ))) => "CobError.PrunedTip",
+            )))
+            | Error::CobStore(radicle::cob::store::Error::Update(
+                radicle::cob::error::Update::PrunedTip { .. },
+            )) => "CobError.PrunedTip",
+            Error::CobStore(radicle::cob::store::Error::RequiredRef(_)) => "CobError.RequiredRef",
+            Error::Cache(radicle::cob::cache::Error::OutOfDate) => "CacheError.OutOfDate",
+            error if error.is_cache_busy() => "CacheError.Busy",
             Error::Actor(error) => error.code(),
             Error::Merge(error) => error.code(),
             Error::Branch(error) => error.code(),

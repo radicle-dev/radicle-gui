@@ -199,6 +199,7 @@ pub fn run() {
             repo::fetch_cob_health,
             repo::unseed,
             startup::startup,
+            startup::cobs_cache_ready,
             startup::version,
             startup::check_radicle_cli,
             startup::git_info,

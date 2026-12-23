@@ -230,6 +230,7 @@ pub fn router(shared: Shared) -> Router {
 
     Router::new()
         .route("/startup", post(startup_handler))
+        .route("/cobs_cache_ready", post(cobs_cache_ready_handler))
         .route("/config", post(config_handler))
         .route("/alias", post(alias_handler))
         .route("/search_aliases", post(search_aliases_handler))
@@ -373,6 +374,17 @@ async fn config_handler(Ctx(ctx): Ctx) -> impl IntoResponse {
     let config = ctx.config();
 
     Ok::<_, Error>(Json(config))
+}
+
+async fn cobs_cache_ready_handler(Ctx(ctx): Ctx) -> impl IntoResponse {
+    let ready = match ctx.check_cobs_cache() {
+        Ok(()) => true,
+        Err(Error::Cache(radicle::cob::cache::Error::OutOfDate)) => false,
+        Err(err) if err.is_cache_busy() => false,
+        Err(err) => return Err(err),
+    };
+
+    Ok::<_, Error>(Json(ready))
 }
 
 async fn startup_handler(Ctx(ctx): Ctx) -> impl IntoResponse {

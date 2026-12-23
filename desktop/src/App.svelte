@@ -189,14 +189,43 @@
     }
   });
 
-  onMount(async () => {
+  // The cache is out of date, or busy, likely as the node or
+  // `rad cob migrate` is migrating it.
+  function migrating(error: ErrorWrapper | undefined): boolean {
+    return (
+      error?.code === "CacheError.OutOfDate" ||
+      error?.code === "CacheError.Busy"
+    );
+  }
+
+  onMount(start);
+
+  async function start() {
     try {
       profile = await invoke<Config>("startup");
     } catch (err) {
       startup.error = err as ErrorWrapper;
+      if (migrating(startup.error)) waitForMigration();
       return;
     }
+    startup.error = undefined;
+    await boot();
+  }
 
+  // Asks a check that doesn't block the window until the cache is ready.
+  // That check failing, as it may in the middle of a migration, only means
+  // asking again.
+  function waitForMigration() {
+    setTimeout(async () => {
+      const ready = await invoke<boolean>("cobs_cache_ready").catch(
+        () => false,
+      );
+      if (ready) await start();
+      else waitForMigration();
+    }, 3000);
+  }
+
+  async function boot() {
     setUnlistenNodeEvents(await createEventEmittersOnce());
 
     void listenForDeepLinks();
@@ -213,7 +242,7 @@
       void router.push({ resource: "booting" });
       dynamicInterval("auth", checkAuth, 5_000);
     }
-  });
+  }
 
   onDestroy(() => {
     if (unlistenNodeEvents) {
@@ -255,6 +284,23 @@
     <CreateIdentity />
   {:else if startup.error?.code === "PassphraseError.InvalidPassphrase" && profile}
     <Auth profile={{ did: profile.publicKey, alias: profile.alias }} />
+  {:else if migrating(startup.error)}
+    <FullWindowError
+      title="Your Radicle storage needs a migration"
+      error={startup.error}>
+      This version of Desktop needs a newer version of the issue and patch
+      cache. Make sure you have
+      <ExternalLink href="https://radicle.dev/download">
+        the latest version of Radicle,
+      </ExternalLink>
+      then restart your radicle-node or run:
+      <br />
+      <br />
+      <div
+        style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+        <Command styleWidth="30rem" command="rad cob migrate" />
+      </div>
+    </FullWindowError>
   {:else if startup.error}
     <FullWindowError title="An error occurred" error={startup.error}>
       We were unable to load your Radicle identity, or your Radicle installation
@@ -264,14 +310,6 @@
       <ExternalLink href="https://radicle.dev/download">
         the latest version.
       </ExternalLink>
-      <br />
-      <br />
-      <div
-        style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
-        To migrate your Radicle storage, make sure to restart your radicle-node
-        or run:
-        <Command styleWidth="30rem" command="rad cob migrate" />
-      </div>
     </FullWindowError>
   {/if}
 {:else}

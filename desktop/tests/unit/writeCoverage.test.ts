@@ -80,6 +80,7 @@ const outsideCache = [
   "pick_artifact_directory",
   "pick_artifact_files",
   "startup",
+  "cobs_cache_ready",
   // Writes outside the cache. The board shows its own writes as they land,
   // and a reload after each would make cards jump while the user moves more.
   // Artifact seeding, embeds and files aren't in the cache. A join code only

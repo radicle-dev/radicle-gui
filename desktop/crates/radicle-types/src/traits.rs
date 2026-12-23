@@ -40,11 +40,28 @@ pub trait Profile {
     }
 
     fn check_cobs_cache(&self) -> Result<(), Error> {
+        use radicle::cob::cache::Store;
+
         let p = self.profile();
-        let cache = radicle::cob::cache::Store::open(
-            p.home().cobs().join(radicle::cob::cache::COBS_DB_FILE),
-        )?;
-        cache.check_version()?;
+        let path = p.home().cobs().join(radicle::cob::cache::COBS_DB_FILE);
+        // Read-only where possible, as this is asked again while a migration
+        // holds the database. Opening it for writing rolls back a migration
+        // that was cut off, which a reader can't.
+        if path.exists() {
+            match Store::reader(&path).and_then(|store| store.check_version()) {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    let err = Error::from(err);
+                    // Opening it for writing would only wait for it again.
+                    if err.is_cache_busy()
+                        || matches!(err, Error::Cache(radicle::cob::cache::Error::OutOfDate))
+                    {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        Store::open(path)?.check_version()?;
 
         Ok(())
     }
