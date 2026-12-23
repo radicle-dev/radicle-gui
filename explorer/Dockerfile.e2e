@@ -9,7 +9,8 @@
 # Chromium and its OS dependencies are baked in at the project's pinned
 # Playwright version. node_modules and the repo are provided at runtime via
 # bind mount + named volume (see docker-compose.e2e.yml).
-FROM node:24-bookworm AS base
+# Trixie, for Git 2.47, which Radicle 1.11 needs.
+FROM node:24-trixie AS base
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     DEBIAN_FRONTEND=noninteractive
