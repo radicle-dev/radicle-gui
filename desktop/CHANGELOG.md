@@ -1,4 +1,4 @@
-### Unreleased
+### 0.21.0
 
 **Breaking changes**
 
@@ -16,17 +16,19 @@
   options to fetch what's missing or to delete and fetch them again
 - Artifact downloads wait until changes by the artifact's author and the
   delegates can be verified
-- An outdated COB cache now shows how to migrate it at startup, and Desktop
-  continues on its own once it's migrated
+- An outdated COB cache now shows how to migrate it at startup
+- CI jobs now load faster in repositories with many jobs
 
 **Bug fixes**
 
 - Repositories that can't be loaded no longer stay under Fetching
 - Fetches that are still running are no longer started again
+- The author card on the patch page now counts the author's issues correctly
 
 **Shout-out to our contributors 🙏✨**
 
 - [2color](https://radicle.network/nodes/iris.radicle.network/users/did:key:z6MktwkohCx8aHZ1QCjVZUiLmX92oPZFxRiFZkbq32Tk5Tkm)
+- [ioannis](https://radicle.network/nodes/iris.radicle.network/users/did:key:z6MkfcWogpi5oLMvhvkk1M91CcrQhWgvbxbWCPDXxWATu8fG)
 
 ### 0.20.0
 
