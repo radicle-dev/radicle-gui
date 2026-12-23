@@ -44,8 +44,13 @@ jobs:
         with:
           node-version-file: ".nvmrc"
 
+      # Radicle 1.11 needs Git 2.47 or later, and noble ships 2.43.
       - run: |
           apt-get update && apt-get install -y --no-install-recommends \
+            software-properties-common gpg-agent
+          add-apt-repository -y ppa:git-core/ppa
+          apt-get update && apt-get install -y --no-install-recommends \
+            git \
             build-essential \
             pkg-config \
             xz-utils \
