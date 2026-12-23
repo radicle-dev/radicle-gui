@@ -332,7 +332,7 @@ impl Context {
             .iter()
             .map(|(id, payload)| {
                 let mut value = json!({ "data": payload });
-                if id == &PayloadId::project() {
+                if id == PayloadId::project() {
                     if let Some(meta) = &legacy_meta {
                         value["meta"] = json!(meta);
                     }
@@ -360,15 +360,108 @@ impl Context {
     }
 
     /// Get a repository by RID, checking to make sure we're allowed to view it.
+    /// When its identity can't be loaded, the error names the people whose
+    /// data the node lacks to verify it, see [`Context::listed_repo`].
     #[allow(clippy::result_large_err)]
     pub fn repo(&self, rid: RepoId) -> Result<(Repository, DocAt), error::Error> {
         let repo = self.profile.storage.repository(rid)?;
-        let doc = repo.identity_doc()?;
+        let doc = match repo.identity_doc() {
+            Ok(doc) => doc,
+            Err(err) => return Err(self.identity_error(&repo, err.into())),
+        };
         // Don't allow accessing private repos.
         if doc.visibility().is_private() {
             return Err(Error::NotFound);
         }
         Ok((repo, doc))
+    }
+
+    /// Like [`Context::repo`], for listings, which skip the repos that fail:
+    /// it doesn't work out why an identity can't be loaded.
+    #[allow(clippy::result_large_err)]
+    pub fn listed_repo(&self, rid: RepoId) -> Result<(Repository, DocAt), error::Error> {
+        let repo = self.profile.storage.repository(rid)?;
+        let doc = repo.identity_doc()?;
+        if doc.visibility().is_private() {
+            return Err(Error::NotFound);
+        }
+        Ok((repo, doc))
+    }
+
+    /// The error for a repository whose identity failed to load with `err`.
+    ///
+    /// Nothing here is verified, so a repository counts as private if the
+    /// document its RID commits to is, or the one at its identity head.
+    fn identity_error(&self, repo: &Repository, err: error::Error) -> error::Error {
+        use radicle::cob::identity::{Identity, TYPENAME};
+        use radicle::git::refs::storage::{IDENTITY_ROOT, SIGREFS_BRANCH};
+        use radicle::identity::Doc;
+
+        let rid = repo.id();
+        let Some(root_doc) = repo
+            .backend
+            .find_blob((*rid).into())
+            .ok()
+            .and_then(|blob| Doc::from_blob(&blob).ok())
+        else {
+            return Error::NotFound;
+        };
+        let head = repo.identity_head().ok();
+        let head_is_private = head
+            .and_then(|head| Doc::load_at(head, repo).ok())
+            .is_some_and(|doc| doc.visibility().is_private());
+        if root_doc.visibility().is_private() || head_is_private {
+            return Error::NotFound;
+        }
+        let founder = (root_doc.delegates().len() == 1).then(|| **root_doc.delegates().first());
+        let has_namespace =
+            |key: &radicle::crypto::PublicKey| repo.reference_oid(key, &SIGREFS_BRANCH).is_ok();
+        let mut missing = std::collections::BTreeSet::new();
+
+        // The root of the identity COB, as the repository or any namespace
+        // has it. A namespace's counts only if its document is the one the
+        // RID commits to.
+        let root = repo.identity_root().ok().or_else(|| {
+            let remotes = repo
+                .remote_ids()
+                .ok()?
+                .filter_map(Result::ok)
+                .filter(|remote| Some(*remote) != founder);
+            founder.into_iter().chain(remotes).find_map(|remote| {
+                let root = repo.reference_oid(&remote, &IDENTITY_ROOT).ok()?;
+                Doc::load_at(root, repo)
+                    .is_ok_and(|doc| doc.blob == *rid)
+                    .then_some(root)
+            })
+        });
+        // Authors of identity operations that none of their own refs vouch for.
+        if let Some(root) = root {
+            match radicle::cob::object::info::unreachable_authors(repo, &TYPENAME, &root.into()) {
+                Ok(authors) => missing.extend(authors),
+                Err(e) => tracing::warn!("can't tell who {rid} is missing: {e}"),
+            }
+        }
+        // Namespaces the identity head needs: delegates who may hold deciding
+        // votes, and authors of votes on rejected revisions.
+        if let Some(head) = head {
+            match Identity::discover_namespaces(repo, head, None) {
+                Ok(keys) => missing.extend(keys.into_iter().filter(|key| !has_namespace(key))),
+                Err(e) => tracing::warn!("can't discover the namespaces {rid} needs: {e}"),
+            }
+        }
+        if let Some(founder) = founder.filter(|founder| !has_namespace(founder)) {
+            missing.insert(founder);
+        }
+        missing.remove(self.profile.id());
+
+        if missing.is_empty() {
+            return err;
+        }
+        Error::UnverifiableIdentity {
+            rid,
+            authors: json::unreachable_authors(&missing, &self.profile.aliases()),
+            total: missing.len(),
+        }
     }
 
     /// Returns a reference to the thread-safe web configuration.
@@ -565,7 +658,7 @@ mod search {
     use serde::{Deserialize, Serialize};
     use serde_json::json;
 
-    use radicle::identity::doc::{Payload, PayloadId};
+    use radicle::identity::doc::{GetPayload as _, Payload, PayloadId};
     use radicle::identity::RepoId;
     use radicle::node::routing::Store;
     use radicle::node::{AliasStore, Database};
@@ -600,7 +693,8 @@ mod search {
             if info.doc.visibility().is_private() {
                 return None;
             }
-            let Ok(Some(index)) = info.doc.project().map(|p| p.name().find(q)) else {
+            let Some(Ok(Some(index))) = info.doc.project().map(|p| p.map(|p| p.name().find(q)))
+            else {
                 return None;
             };
             let seeds = db.count(&info.rid).unwrap_or_default();

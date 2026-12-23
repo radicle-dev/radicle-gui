@@ -13,6 +13,7 @@ use radicle_surf::blob::{Blob, BlobRef};
 
 use radicle::git::raw::ErrorCode;
 use radicle::git::Oid;
+use radicle::identity::doc::GetPayload as _;
 use radicle::prelude::RepoId;
 use radicle::profile::Profile;
 use radicle::storage::{ReadRepository, ReadStorage};
@@ -175,7 +176,7 @@ async fn file_by_commit_handler(
         return Err(Error::NotFound);
     }
 
-    let repo: Repository = repo.backend.into();
+    let repo = Repository::try_from(repo.backend)?;
     let blob = repo.blob(
         radicle_surf::Oid::from(radicle::git::raw::Oid::from(sha)),
         &path,
@@ -225,7 +226,7 @@ async fn archive_by_committish(
     }
 
     let doc = repo.identity_doc()?;
-    let project = doc.project()?;
+    let project = doc.project().ok_or(Error::MissingProject)??;
     let repo_name = project.name();
 
     let map_git_error = |e: radicle::git::raw::Error| match e.code() {
@@ -330,7 +331,7 @@ async fn file_by_canonical_head_handler(
     }
 
     let (_, sha) = repo.head()?;
-    let repo: Repository = repo.backend.into();
+    let repo = Repository::try_from(repo.backend)?;
     let blob = repo.blob(
         radicle_surf::Oid::from(radicle::git::raw::Oid::from(sha)),
         &path,

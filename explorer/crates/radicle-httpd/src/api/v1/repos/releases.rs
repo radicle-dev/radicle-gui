@@ -5,14 +5,21 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
 
+use radicle::cob::change::Storage as _;
+use radicle::cob::object::{info, Objects, Storage as _};
+use radicle::cob::store::access::ReadOnly;
+use radicle::cob::store::Store;
+use radicle::cob::{ObjectId, Op};
 use radicle::git::Oid;
 use radicle::identity::Did;
 use radicle::node::AliasStore;
 use radicle::storage::git::Repository;
 
 use radicle_artifact::display::{CommitTitle, TagName};
-use radicle_artifact::trust::{Scope, Trust};
-use radicle_artifact::{cache_db_path, Artifact, Cid, Filters, Release, ReleaseId, Releases};
+use radicle_artifact::trust::{is_author_or_delegate, Scope, Trust};
+use radicle_artifact::{
+    cache_db_path, Action, Artifact, Cid, Filters, Release, ReleaseId, Releases, TYPENAME,
+};
 
 use crate::api;
 use crate::api::error::Error;
@@ -24,19 +31,85 @@ use crate::axum_extra::{Path, Query};
 /// Default number of releases returned per page.
 const DEFAULT_PER_PAGE: usize = 30;
 
+/// The redactions among the changes that were left out of a release: those
+/// that can't be verified, and every change made on top of one.
+///
+/// A redaction withdraws an artifact only when its author or a delegate makes
+/// it, and none of these is known to belong to the release. So an artifact one
+/// of them [`Self::may_withdraw`] is `unverified` and has no locations: no
+/// reader may offer a download that a missing change may have withdrawn.
+#[derive(Default)]
+struct LeftOutRedactions {
+    redactions: Vec<(Did, Cid)>,
+    /// The authors of changes whose actions couldn't be read. Such a change
+    /// may redact any artifact its author can withdraw.
+    undecodable: BTreeSet<Did>,
+    /// A change that was left out couldn't be loaded, or the references
+    /// couldn't be listed, so any artifact may be redacted.
+    unknown: bool,
+}
+
+impl LeftOutRedactions {
+    /// Any artifact may be redacted.
+    fn unknown() -> Self {
+        Self {
+            unknown: true,
+            ..Self::default()
+        }
+    }
+
+    /// Read the redactions that were left out of the release `id`, given the
+    /// `refs` to it.
+    fn load(repo: &Repository, id: &ObjectId, refs: &Objects) -> Self {
+        let mut left_out = Self::default();
+        for entry in info::pruned_entries(repo, refs, &TYPENAME, id) {
+            let Ok(entry) = repo.load(entry) else {
+                return Self::unknown();
+            };
+            let author = Did::from(*entry.author());
+            let Ok(op) = Op::<Action>::try_from(&entry) else {
+                left_out.undecodable.insert(author);
+                continue;
+            };
+            for action in op.actions {
+                if let Action::Redact { cid, .. } = action {
+                    left_out.redactions.push((author, cid));
+                }
+            }
+        }
+
+        left_out
+    }
+
+    fn may_withdraw(&self, cid: &Cid, artifact: &Artifact, delegates: &BTreeSet<Did>) -> bool {
+        let withdraws = |did: &Did| is_author_or_delegate(did, artifact.author(), delegates);
+
+        self.unknown
+            || self.undecodable.iter().any(withdraws)
+            || self
+                .redactions
+                .iter()
+                .any(|(did, redacted)| redacted == cid && withdraws(did))
+    }
+}
+
 /// Serialize a single artifact. Locations are flattened across contributors
 /// into `{ user, url }` entries; attestations are the attesting nodes;
 /// redactions carry the flagging user and its reason; metadata is only what
-/// its author or a delegate wrote.
+/// its author or a delegate wrote. An artifact that a change in `left_out` may
+/// withdraw is `unverified` and has no locations.
 fn artifact_json(
     cid: &Cid,
     artifact: &Artifact,
     delegates: &BTreeSet<Did>,
+    left_out: &LeftOutRedactions,
     aliases: &impl AliasStore,
 ) -> Value {
+    let unverified = left_out.may_withdraw(cid, artifact, delegates);
     let locations = artifact
         .locations()
         .iter()
+        .filter(|_| !unverified)
         .flat_map(|(did, urls)| {
             urls.iter()
                 .map(move |url| json!({ "user": Author::new(did).as_json(aliases), "url": url }))
@@ -53,7 +126,7 @@ fn artifact_json(
         .map(|(did, reason)| json!({ "user": Author::new(did).as_json(aliases), "reason": reason }))
         .collect::<Vec<_>>();
 
-    json!({
+    let mut value = json!({
         "cid": cid.to_string(),
         "name": artifact.name(),
         "author": Author::new(artifact.author()).as_json(aliases),
@@ -61,19 +134,26 @@ fn artifact_json(
         "attestations": attestations,
         "redactions": redactions,
         "metadata": artifact.trusted_metadata(delegates),
-    })
+    });
+    if unverified {
+        value["unverified"] = true.into();
+    }
+
+    value
 }
 
 /// Serialize a release. The COB has no title field: it is resolved from the
 /// tag message when a tag is linked, otherwise the commit summary. `filters`
 /// omits the artifacts hidden under the current view; `None` keeps all of
-/// them, as a release fetched by id does.
+/// them, as a release fetched by id does. `left_out` are the redactions among
+/// the changes that were left out of the release, see [`artifact_json`].
 fn release_json(
     id: ReleaseId,
     release: &Release,
     repo: &Repository,
     aliases: &impl AliasStore,
     delegates: &BTreeSet<Did>,
+    left_out: &LeftOutRedactions,
     filters: Option<Filters>,
 ) -> Value {
     let title = release
@@ -86,7 +166,7 @@ fn release_json(
         .artifacts()
         .iter()
         .filter(|(_, artifact)| filters.is_none_or(|f| f.shows_artifact(artifact)))
-        .map(|(cid, artifact)| artifact_json(cid, artifact, delegates, aliases))
+        .map(|(cid, artifact)| artifact_json(cid, artifact, delegates, left_out, aliases))
         .collect::<Vec<_>>();
 
     json!({
@@ -122,6 +202,11 @@ fn listed_filters(filters: Filters<'_>) -> Filters<'_> {
 /// redacted by a trusted party are hidden unless `showRedacted=true`. A release
 /// whose artifacts were all redacted is hidden with them; a release with no
 /// artifacts is shown.
+///
+/// The releases come from the release cache, which doesn't say which changes
+/// were left out of a release. So the changes to each release on the page are
+/// checked against the repository's references, which are listed once. A
+/// release with changes left out is `unverified`.
 pub async fn list_handler(
     State(ctx): State<Context>,
     Path(rid): Path<String>,
@@ -156,21 +241,50 @@ pub async fn list_handler(
             },
             include_redacted: show_redacted.unwrap_or(false),
         };
-        let releases = store
+        let page = store
             .list()?
             .filter_map(Result::ok)
             .filter(|(_, release)| filters.shows_release(release))
-            .skip(page * per_page)
+            .skip(page.saturating_mul(per_page))
             .take(per_page)
+            .collect::<Vec<_>>();
+        let refs = if page.is_empty() {
+            Ok(Default::default())
+        } else {
+            repo.types(&TYPENAME)
+        };
+        let no_refs = Objects::default();
+        let releases = page
+            .into_iter()
             .map(|(id, release)| {
-                release_json(
+                let (left_out, unverified) = match &refs {
+                    Ok(refs) => {
+                        let refs = refs.get(&id).unwrap_or(&no_refs);
+                        let unreachable =
+                            info::reachability(&repo, &TYPENAME, &id, refs).unreachable_authors;
+                        if unreachable.is_empty() {
+                            (LeftOutRedactions::default(), false)
+                        } else {
+                            (LeftOutRedactions::load(&repo, &id, refs), true)
+                        }
+                    }
+                    Err(_) => (LeftOutRedactions::unknown(), true),
+                };
+
+                let mut value = release_json(
                     ReleaseId::from(id),
                     &release,
                     &repo,
                     &aliases,
                     store.delegates(),
+                    &left_out,
                     Some(listed_filters(filters)),
-                )
+                );
+                if unverified {
+                    value["unverified"] = true.into();
+                }
+
+                value
             })
             .collect::<Vec<_>>();
 
@@ -191,20 +305,39 @@ pub async fn get_handler(
     let value = api::blocking(move || {
         let (repo, _) = ctx.repo(rid)?;
         let aliases = ctx.profile.aliases();
-        let cache = cache_db_path(ctx.profile.cobs());
-        let store = Releases::open_cached(&repo, cache)?;
-        let release = store
-            .get(&ReleaseId::from(release_id))?
-            .ok_or(Error::NotFound)?;
+        let id = ReleaseId::from(release_id);
+        // Read from storage: the release cache doesn't say which changes were
+        // left out of a release.
+        let object = ObjectId::from(release_id);
+        let loaded =
+            Store::<Release, _, _>::open(&repo, ReadOnly)?.get_with_reachability(&object)?;
+        let store = Releases::open(&repo)?;
+        let left_out = if loaded.unreachable_authors.is_empty() {
+            LeftOutRedactions::default()
+        } else {
+            match repo.objects(&TYPENAME, &object) {
+                Ok(refs) => LeftOutRedactions::load(&repo, &object, &refs),
+                Err(_) => LeftOutRedactions::unknown(),
+            }
+        };
 
-        Ok::<_, Error>(release_json(
-            ReleaseId::from(release_id),
-            &release,
-            &repo,
+        super::loaded_json(
+            rid,
+            loaded.object,
+            &loaded.unreachable_authors,
             &aliases,
-            store.delegates(),
-            None,
-        ))
+            |release| {
+                release_json(
+                    id,
+                    release,
+                    &repo,
+                    &aliases,
+                    store.delegates(),
+                    &left_out,
+                    None,
+                )
+            },
+        )
     })
     .await?;
 
@@ -336,6 +469,319 @@ mod routes {
         assert_eq!(body["oid"], json!(HEAD));
         assert_eq!(body["title"], json!("Add another folder"));
         assert_eq!(body["artifacts"][0]["cid"], json!(CID));
+    }
+
+    /// A release of the seeded repo by its delegate, with the artifact `CID`
+    /// by the delegate and `CID_2` by `STRANGER`, each with a location, and the
+    /// means to add changes to it that the node leaves out.
+    struct LeftOut {
+        ctx: Context,
+        id: String,
+    }
+
+    const STRANGER: [u8; 32] = NON_DELEGATE_SEED;
+    /// Someone whose reference is the only one to know the changes that are
+    /// left out.
+    const CARRIER: [u8; 32] = [0xdd; 32];
+
+    fn signer(seed: [u8; 32]) -> SigningKey {
+        SigningKey::from_seed(Seed::new(seed))
+    }
+
+    fn did(seed: [u8; 32]) -> String {
+        use radicle::crypto::Signer as _;
+
+        radicle::identity::Did::from(signer(seed).public_key()).to_string()
+    }
+
+    impl LeftOut {
+        fn new(dir: &std::path::Path) -> Self {
+            let ctx = seed(dir);
+            let id = create_release(&ctx, DELEGATE_SEED);
+            {
+                let repo = ctx
+                    .profile()
+                    .storage
+                    .repository_mut(RepoId::from_str(RID).unwrap())
+                    .unwrap();
+                let stranger = signer(STRANGER);
+                let cid = Cid::from_str(CID_2).unwrap();
+                let mut releases = Releases::open(&repo).unwrap();
+                let mut release = releases.get_mut(&id.parse().unwrap()).unwrap();
+                release
+                    .register_artifact(cid, "eve-build".to_string(), &stranger)
+                    .unwrap();
+                release
+                    .add_location(cid, Url::parse(LOCATION).unwrap(), &stranger)
+                    .unwrap();
+            }
+
+            Self { ctx, id }
+        }
+
+        /// Store a change by `author` on top of `parent`, or of the release
+        /// when `None`, without publishing it.
+        fn change(
+            &self,
+            author: [u8; 32],
+            parent: Option<Oid>,
+            action: impl radicle::cob::store::CobAction + serde::Serialize,
+        ) -> Oid {
+            use radicle::storage::ReadStorage as _;
+            use radicle::test::cob::store_tree_only_entry;
+
+            let repo = self
+                .ctx
+                .profile()
+                .storage
+                .repository(RepoId::from_str(RID).unwrap())
+                .unwrap();
+            let parent = parent.unwrap_or_else(|| Oid::from_str(&self.id).unwrap());
+
+            store_tree_only_entry(
+                &repo,
+                &signer(author),
+                &radicle_artifact::TYPENAME,
+                vec![parent],
+                &[action],
+                vec![],
+            )
+        }
+
+        /// Point the reference of `owner` to the release at `entry`.
+        fn publish(&self, owner: [u8; 32], entry: Oid) {
+            use radicle::storage::ReadStorage as _;
+
+            let repo = self
+                .ctx
+                .profile()
+                .storage
+                .repository(RepoId::from_str(RID).unwrap())
+                .unwrap();
+            radicle::test::cob::publish(
+                &repo,
+                &signer(owner),
+                &radicle_artifact::TYPENAME,
+                &self.id.parse().unwrap(),
+                entry,
+            );
+        }
+
+        fn redact(cid: &str) -> radicle_artifact::Action {
+            radicle_artifact::Action::Redact {
+                cid: Cid::from_str(cid).unwrap(),
+                reason: "Compromised".to_owned(),
+            }
+        }
+
+        fn attest(cid: &str) -> radicle_artifact::Action {
+            radicle_artifact::Action::Attest {
+                cid: Cid::from_str(cid).unwrap(),
+            }
+        }
+
+        /// The release by id, and as the release list has it.
+        async fn responses(&self) -> [serde_json::Value; 2] {
+            let app = app(self.ctx.clone());
+            let id = &self.id;
+            let single = get(&app, format!("/repos/{RID}/releases/{id}")).await;
+            assert_eq!(single.status(), StatusCode::OK);
+            let list = get(&app, format!("/repos/{RID}/releases?allAuthors=true")).await;
+            assert_eq!(list.status(), StatusCode::OK);
+            let mut list = list.json().await;
+            assert_eq!(list.as_array().unwrap().len(), 1);
+
+            [single.json().await, list[0].take()]
+        }
+    }
+
+    /// Assert that exactly the artifacts in `unverified` are, and that only
+    /// the others have locations.
+    fn assert_unverified(release: &serde_json::Value, unverified: &[&str]) {
+        let artifacts = release["artifacts"].as_array().unwrap();
+        assert_eq!(artifacts.len(), 2);
+        for artifact in artifacts {
+            let cid = artifact["cid"].as_str().unwrap();
+            if unverified.contains(&cid) {
+                assert_eq!(artifact["unverified"], json!(true), "{cid}");
+                assert_eq!(artifact["locations"], json!([]), "{cid}");
+            } else {
+                assert_eq!(artifact.get("unverified"), None, "{cid}");
+                assert_eq!(artifact["locations"][0]["url"], json!(LOCATION), "{cid}");
+            }
+            assert_eq!(artifact["redactions"], json!([]), "{cid}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_repos_release_redaction_on_top_of_unverified_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = LeftOut::new(tmp.path());
+        // The delegate's own reference has their redaction, but it builds on a
+        // change by someone whose reference doesn't have it. So both changes
+        // are left out, and only the stranger is reported.
+        let below = release.change(CARRIER, None, LeftOut::attest(CID));
+        let redaction = release.change(DELEGATE_SEED, Some(below), LeftOut::redact(CID));
+        release.publish(DELEGATE_SEED, redaction);
+
+        let [single, listed] = release.responses().await;
+        assert_eq!(
+            single["unreachableAuthors"],
+            json!([{ "id": did(CARRIER) }])
+        );
+        assert_unverified(&single, &[CID]);
+        assert_unverified(&listed, &[CID]);
+        assert_eq!(listed.get("unreachableAuthors"), None);
+        assert_eq!(listed["unverified"], json!(true));
+        assert_eq!(single.get("unverified"), None);
+
+        // Without the changes that are left out, the release would be hidden
+        // from the default list as fully redacted. It is listed, as the
+        // release by id is shown.
+        let app = app(release.ctx.clone());
+        let body = get(&app, format!("/repos/{RID}/releases"))
+            .await
+            .json()
+            .await;
+        let artifacts = body[0]["artifacts"].as_array().unwrap();
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0]["cid"], json!(CID));
+        assert_eq!(artifacts[0]["unverified"], json!(true));
+        assert_eq!(artifacts[0]["locations"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn test_repos_release_unverified_changes_that_withdraw_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = LeftOut::new(tmp.path());
+        // The redaction of someone who is neither the author of the artifact
+        // nor a delegate wouldn't withdraw it.
+        let redaction = release.change(STRANGER, None, LeftOut::redact(CID));
+        // A change of the delegate that is only known from someone else's
+        // reference may come from another release. It redacts nothing.
+        let replayed = release.change(DELEGATE_SEED, Some(redaction), LeftOut::attest(CID_2));
+        release.publish(CARRIER, replayed);
+
+        let [single, listed] = release.responses().await;
+        let unreachable = single["unreachableAuthors"].as_array().unwrap();
+        assert_eq!(unreachable.len(), 2);
+        assert!(unreachable.contains(&json!({ "id": DID, "alias": "seed" })));
+        assert!(unreachable.contains(&json!({ "id": did(STRANGER) })));
+        assert_unverified(&single, &[]);
+        assert_unverified(&listed, &[]);
+    }
+
+    #[tokio::test]
+    async fn test_repos_release_unverified_redaction_by_delegate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = LeftOut::new(tmp.path());
+        // A delegate may withdraw any artifact, but this change only redacts
+        // one of them.
+        let redaction = release.change(DELEGATE_SEED, None, LeftOut::redact(CID_2));
+        release.publish(CARRIER, redaction);
+
+        let [single, listed] = release.responses().await;
+        assert_eq!(
+            single["unreachableAuthors"],
+            json!([{ "id": DID, "alias": "seed" }])
+        );
+        assert_unverified(&single, &[CID_2]);
+        assert_unverified(&listed, &[CID_2]);
+    }
+
+    #[tokio::test]
+    async fn test_repos_release_unverified_redaction_by_artifact_author() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = LeftOut::new(tmp.path());
+        // The stranger may withdraw their own artifact, but not the delegate's.
+        let own = release.change(STRANGER, None, LeftOut::redact(CID_2));
+        let other = release.change(STRANGER, Some(own), LeftOut::redact(CID));
+        release.publish(CARRIER, other);
+
+        let [single, listed] = release.responses().await;
+        assert_eq!(
+            single["unreachableAuthors"],
+            json!([{ "id": did(STRANGER) }])
+        );
+        assert_unverified(&single, &[CID_2]);
+        assert_unverified(&listed, &[CID_2]);
+    }
+
+    #[tokio::test]
+    async fn test_repos_release_unverified_change_that_cant_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = LeftOut::new(tmp.path());
+        // A stranger's change that isn't one to a release may redact their own
+        // artifact, but no one else's.
+        let junk = release.change(
+            STRANGER,
+            None,
+            radicle::cob::issue::Action::Label {
+                labels: Default::default(),
+            },
+        );
+        release.publish(CARRIER, junk);
+
+        let [single, listed] = release.responses().await;
+        assert_unverified(&single, &[CID_2]);
+        assert_unverified(&listed, &[CID_2]);
+
+        // Such a change by a delegate may redact any artifact.
+        let unreadable = release.change(
+            DELEGATE_SEED,
+            None,
+            radicle::cob::issue::Action::Label {
+                labels: Default::default(),
+            },
+        );
+        release.publish(CARRIER, unreadable);
+
+        let [single, listed] = release.responses().await;
+        assert_unverified(&single, &[CID, CID_2]);
+        assert_unverified(&listed, &[CID, CID_2]);
+    }
+
+    #[tokio::test]
+    async fn test_repos_release_unverifiable() {
+        use radicle::storage::ReadStorage as _;
+        use radicle::test::cob::{publish, store_tree_only_entry};
+        use radicle_artifact::{Action, TYPENAME};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let id = {
+            let repo = ctx
+                .profile()
+                .storage
+                .repository(RepoId::from_str(RID).unwrap())
+                .unwrap();
+            let create = [Action::Create {
+                oid: Oid::from_str(HEAD).unwrap(),
+                tag: None,
+            }];
+            // A release that is only known from someone else's reference.
+            let root =
+                store_tree_only_entry(&repo, &signer(STRANGER), &TYPENAME, vec![], &create, vec![]);
+            publish(&repo, &signer(CARRIER), &TYPENAME, &root.into(), root);
+
+            root
+        };
+        let app = app(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/releases/{id}")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.json().await,
+            json!({
+                "error": "changes can't be verified",
+                "code": 404,
+                "rid": RID,
+                "unreachableAuthors": [{ "id": did(STRANGER) }],
+            })
+        );
+
+        let response = get(&app, format!("/repos/{RID}/releases?allAuthors=true")).await;
+        assert_eq!(response.json().await, json!([]));
     }
 
     #[tokio::test]

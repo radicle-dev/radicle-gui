@@ -46,6 +46,48 @@
   request that waits too long for either gets a 503 with `Retry-After`. When the
   index can't be used, e.g., when it is corrupt, httpd logs a warning and reads
   the root of every job instead; deleting `jobs.db` rebuilds it
+- **Changes that can't be verified**: Issue, patch and release responses add
+  `unreachableAuthors`, the people whose copy of the object the node doesn't
+  have. Their changes, and any made after them, are left out of the response.
+  The field lists at most 20 people, and `unreachableAuthorsTotal` has their
+  number when there are more. An issue, patch or release with nothing left to
+  show still returns 404, with `rid` and `unreachableAuthors` in the body. In
+  the issue, patch and release lists, an item with changes left out has
+  `unverified: true` instead of the people, and explorer marks it with a warning
+  icon. Explorer shows a banner on the pages of these objects
+- **Repositories whose identity can't be verified**: When the node lacks the
+  data to verify a repository's identity, every `/repos/:rid` endpoint returns
+  404 with `rid` and `unreachableAuthors`, the people whose copy of the identity
+  is missing, instead of 500. Explorer shows them, and how to see the repository
+  with the `rad` CLI. A repository whose first identity document is private, or
+  whose latest one is, still returns a plain 404. Repository lists leave these
+  repositories out, as before
+- **Artifacts that a left-out change may redact**: In a release and in the
+  release list, an artifact has `unverified: true` and no `locations` when a
+  change that was left out redacts it and comes from the artifact's author or a
+  delegate. A change that was left out and whose actions httpd can't read counts
+  as redacting every artifact its author may withdraw. When httpd can't load
+  such a change, or can't list the references, this applies to every artifact of
+  the release. Explorer disables the download of such an artifact. It now also
+  disables the download of an artifact that its author or a delegate redacted,
+  which "Show redacted" used to leave enabled
+- **Release by id reads from storage**: `GET /repos/:rid/releases/:id` now
+  evaluates the release from storage on every request instead of reading the
+  release cache, which doesn't record the changes that were left out. The
+  release list still reads the cache, and checks the changes of the releases on
+  the page against storage. The cache is rebuilt on first read, so release lists
+  drop changes that were read before the upgrade
+- **COB cache version**: httpd now reads version 4 of the COB cache, which
+  `radicle-node` 1.11 migrates when it starts. Upgrade httpd together with the
+  node: stop both, upgrade both, start the node, then httpd. An older httpd
+  against a migrated cache serves issues and patches without the checks above.
+  This httpd against a cache that isn't migrated returns 503 from the issue and
+  patch endpoints and leaves their counts out of repo responses
+- **Git 2.47 or later**: Radicle 1.11's `radicle-node` doesn't start with an
+  older Git. Check `git --version` on the seed before you upgrade
+- Updated `radicle` to 0.26.0 (Radicle 1.11.0), `radicle-artifact` to 0.25.0 and
+  `radicle-job` to 0.8.0. `radicle-job` 0.8.0 isn't published yet, so it comes
+  from a pinned commit through `[patch.crates-io]` in `Cargo.toml` until it is
 
 ## radicle-httpd + radicle-search 0.31.0
 

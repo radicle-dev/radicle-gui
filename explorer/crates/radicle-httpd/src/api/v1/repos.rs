@@ -140,7 +140,7 @@ mod storage {
                         if !policies.is_seeding(&info.rid).unwrap_or_default() {
                             return None;
                         }
-                        let (repo, doc) = ctx.repo(info.rid).ok()?;
+                        let (repo, doc) = ctx.listed_repo(info.rid).ok()?;
                         ctx.repo_info(&repo, doc).ok()
                     })
                     .skip(page * per_page)
@@ -154,7 +154,7 @@ mod storage {
                         if !policies.is_seeding(&info.rid).unwrap_or_default() {
                             return None;
                         }
-                        let (repo, _doc) = ctx.repo(info.rid).ok()?;
+                        let (repo, _doc) = ctx.listed_repo(info.rid).ok()?;
                         let surf = Repository::open(repo.path()).ok()?;
                         let head = surf.head().ok()?;
                         let commit = surf.commit(head).ok()?;
@@ -167,7 +167,7 @@ mod storage {
                     .skip(page * per_page)
                     .take(per_page)
                     .filter_map(|(rid, _)| {
-                        let (repo, doc) = ctx.repo(rid).ok()?;
+                        let (repo, doc) = ctx.listed_repo(rid).ok()?;
                         ctx.repo_info(&repo, doc).ok()
                     })
                     .collect::<Vec<_>>()
@@ -190,7 +190,7 @@ mod storage {
                     .skip(page * per_page)
                     .take(per_page)
                     .filter_map(|(rid, _)| {
-                        let (repo, doc) = ctx.repo(rid).ok()?;
+                        let (repo, doc) = ctx.listed_repo(rid).ok()?;
                         ctx.repo_info(&repo, doc).ok()
                     })
                     .collect::<Vec<_>>()
@@ -322,7 +322,7 @@ mod listing {
             .into_iter()
             .enumerate()
             .filter_map(|(i, rid)| {
-                let (_repo, doc_at) = ctx.repo(rid).ok()?;
+                let (_repo, doc_at) = ctx.listed_repo(rid).ok()?;
                 let seeds = db.count(&rid).unwrap_or_default();
                 let delegates = doc_at
                     .doc
@@ -363,7 +363,7 @@ mod listing {
                 if !policies.is_seeding(&rid).unwrap_or_default() {
                     return None;
                 }
-                let (repo, doc) = ctx.repo(rid).ok()?;
+                let (repo, doc) = ctx.listed_repo(rid).ok()?;
                 ctx.repo_info(&repo, doc).ok()
             })
             .collect())
@@ -1568,37 +1568,82 @@ async fn issues_handler(
     let rid = ctx.resolve_repo(&rid)?;
     let issues = api::blocking(move || {
         let (repo, _) = ctx.repo(rid)?;
-        let CobsQuery {
-            page,
-            per_page,
-            status,
-        } = qs;
-        let page = page.unwrap_or(0);
-        let per_page = per_page.unwrap_or(10);
-        let status = status.unwrap_or_default();
+        let status = qs.status.unwrap_or_default();
+        let aliases = ctx.profile.aliases();
         let issues = ctx.profile.issues(&repo)?;
-        let mut issues: Vec<_> = issues
-            .list()?
-            .filter_map(|r| {
-                let (id, issue) = r.ok()?;
-                (status.matches(issue.state())).then_some((id, issue))
-            })
-            .collect::<Vec<_>>();
+        let issues = issues.list()?;
 
-        issues.sort_by_key(|(_, b)| std::cmp::Reverse(b.timestamp()));
-        let aliases = &ctx.profile.aliases();
-        Ok::<_, Error>(
-            issues
-                .into_iter()
-                .map(|(id, issue)| api::json::cobs::Issue::new(&issue).as_json(id, aliases))
-                .skip(page * per_page)
-                .take(per_page)
-                .collect::<Vec<_>>(),
-        )
+        Ok::<_, Error>(cobs_page(
+            issues,
+            (qs.page, qs.per_page),
+            |issue| status.matches(issue.state()),
+            |issue| issue.timestamp(),
+            |id, issue| api::json::cobs::Issue::new(issue).as_json(id, &aliases),
+        ))
     })
     .await?;
 
     Ok::<_, Error>(Json(issues))
+}
+
+/// Returns JSON for a page of the objects that `matches`, newest first. An
+/// object with changes left out has `unverified: true`. Objects that can't be
+/// read, or have nothing left to show, are skipped.
+fn cobs_page<T, E, K: Ord>(
+    objects: impl Iterator<Item = Result<radicle::cob::Loaded<T>, E>>,
+    (page, per_page): (Option<usize>, Option<usize>),
+    matches: impl Fn(&T) -> bool,
+    timestamp: impl Fn(&T) -> K,
+    as_json: impl Fn(radicle::cob::ObjectId, &T) -> serde_json::Value,
+) -> Vec<serde_json::Value> {
+    let page = page.unwrap_or(0);
+    let per_page = per_page.unwrap_or(10);
+    let mut objects = objects
+        .filter_map(|loaded| {
+            let loaded = loaded.ok()?;
+            let object = loaded.object?;
+            matches(&object).then_some((loaded.id, object, !loaded.unreachable_authors.is_empty()))
+        })
+        .collect::<Vec<_>>();
+    objects.sort_by_key(|(_, object, _)| std::cmp::Reverse(timestamp(object)));
+
+    objects
+        .into_iter()
+        .skip(page.saturating_mul(per_page))
+        .take(per_page)
+        .map(|(id, object, unverified)| {
+            let mut value = as_json(id, &object);
+            if unverified {
+                value["unverified"] = true.into();
+            }
+            value
+        })
+        .collect()
+}
+
+/// Returns JSON for an object read with its reachability: `as_json` of the
+/// object, with `unreachableAuthors` added when some of its changes were left
+/// out. An object with nothing left to show is an error.
+fn loaded_json<T>(
+    rid: radicle::identity::RepoId,
+    object: Option<T>,
+    unreachable: &BTreeSet<radicle::crypto::PublicKey>,
+    aliases: &impl AliasStore,
+    as_json: impl FnOnce(&T) -> serde_json::Value,
+) -> Result<serde_json::Value, Error> {
+    let Some(object) = object else {
+        return Err(Error::missing(rid, unreachable, aliases));
+    };
+    let mut value = as_json(&object);
+    if !unreachable.is_empty() {
+        api::json::add_unreachable_authors(
+            &mut value,
+            api::json::unreachable_authors(unreachable, aliases),
+            unreachable.len(),
+        );
+    }
+
+    Ok(value)
 }
 
 /// Get repo issue.
@@ -1610,14 +1655,19 @@ async fn issue_handler(
     let rid = ctx.resolve_repo(&rid)?;
     let value = api::blocking(move || {
         let (repo, _) = ctx.repo(rid)?;
-        let issue = ctx
+        let loaded = ctx
             .profile
             .issues(&repo)?
-            .get(&issue_id.into())?
-            .ok_or(Error::NotFound)?;
+            .get_with_reachability(&issue_id.into())?;
         let aliases = ctx.profile.aliases();
 
-        Ok::<_, Error>(api::json::cobs::Issue::new(&issue).as_json(issue_id.into(), &aliases))
+        loaded_json(
+            rid,
+            loaded.object,
+            &loaded.unreachable_authors,
+            &aliases,
+            |issue| api::json::cobs::Issue::new(issue).as_json(issue_id.into(), &aliases),
+        )
     })
     .await?;
 
@@ -1634,32 +1684,18 @@ async fn patches_handler(
     let rid = ctx.resolve_repo(&rid)?;
     let patches = api::blocking(move || {
         let (repo, _) = ctx.repo(rid)?;
-        let CobsQuery {
-            page,
-            per_page,
-            status,
-        } = qs;
-        let page = page.unwrap_or(0);
-        let per_page = per_page.unwrap_or(10);
-        let status = status.unwrap_or_default();
-        let patches = ctx.profile.patches(&repo)?;
-        let mut patches = patches
-            .list()?
-            .filter_map(|r| {
-                let (id, patch) = r.ok()?;
-                (status.matches(patch.state())).then_some((id, patch))
-            })
-            .collect::<Vec<_>>();
-        patches.sort_by_key(|(_, b)| std::cmp::Reverse(b.timestamp()));
+        let status = qs.status.unwrap_or_default();
         let aliases = ctx.profile.aliases();
-        Ok::<_, Error>(
-            patches
-                .into_iter()
-                .map(|(id, patch)| api::json::cobs::Patch::new(&patch).as_json(id, &repo, &aliases))
-                .skip(page * per_page)
-                .take(per_page)
-                .collect::<Vec<_>>(),
-        )
+        let patches = ctx.profile.patches(&repo)?;
+        let patches = patches.list()?;
+
+        Ok::<_, Error>(cobs_page(
+            patches,
+            (qs.page, qs.per_page),
+            |patch| status.matches(patch.state()),
+            |patch| patch.timestamp(),
+            |id, patch| api::json::cobs::Patch::new(patch).as_json(id, &repo, &aliases),
+        ))
     })
     .await?;
 
@@ -1676,14 +1712,16 @@ async fn patch_handler(
     let value = api::blocking(move || {
         let (repo, _) = ctx.repo(rid)?;
         let patches = ctx.profile.patches(&repo)?;
-        let patch = patches.get(&patch_id.into())?.ok_or(Error::NotFound)?;
+        let loaded = patches.get_with_reachability(&patch_id.into())?;
         let aliases = ctx.profile.aliases();
 
-        Ok::<_, Error>(api::json::cobs::Patch::new(&patch).as_json(
-            patch_id.into(),
-            &repo,
+        loaded_json(
+            rid,
+            loaded.object,
+            &loaded.unreachable_authors,
             &aliases,
-        ))
+            |patch| api::json::cobs::Patch::new(patch).as_json(patch_id.into(), &repo, &aliases),
+        )
     })
     .await?;
 
@@ -3102,6 +3140,224 @@ mod routes {
     }
 
     #[tokio::test]
+    async fn test_repos_issue_unreachable_authors() {
+        use std::str::FromStr as _;
+
+        use radicle::cob::issue::{Action, TYPENAME};
+        use radicle::cob::ObjectId;
+        use radicle::crypto::{Seed, Signer as _, SigningKey};
+        use radicle::identity::{Did, RepoId};
+        use radicle::test::cob::{publish, store_tree_only_entry};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let delegate = SigningKey::from_seed(Seed::new([0xff; 32]));
+        let stranger = SigningKey::from_seed(Seed::new([0xee; 32]));
+        let missing = json!([{ "id": Did::from(stranger.public_key()) }]);
+        let comment = [Action::Comment {
+            body: "Reply".to_owned(),
+            reply_to: None,
+            embeds: vec![],
+        }];
+        let issue = ObjectId::from_str(ISSUE_ID).unwrap();
+        let pruned = {
+            let repo = ctx
+                .profile()
+                .storage
+                .repository(RepoId::from_str(RID).unwrap())
+                .unwrap();
+            // The stranger's changes are only known from the delegate's
+            // references: a reply to the seeded issue, and an issue of their
+            // own.
+            let entry = |parents| {
+                store_tree_only_entry(&repo, &stranger, &TYPENAME, parents, &comment, vec![])
+            };
+            let reply = entry(vec![*issue]);
+            publish(&repo, &delegate, &TYPENAME, &issue, reply);
+            let pruned = ObjectId::from(entry(vec![]));
+            publish(&repo, &delegate, &TYPENAME, &pruned, *pruned);
+
+            let mut issues = ctx.profile().issues_mut(&repo, &delegate).unwrap();
+            issues.refresh(&issue).unwrap();
+            issues.refresh(&pruned).unwrap();
+
+            pruned
+        };
+        let app = super::router(ctx);
+
+        let response = get(&app, format!("/repos/{RID}/issues/{ISSUE_ID}")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.json().await;
+        assert_eq!(body["discussion"].as_array().unwrap().len(), 1);
+        assert_eq!(body["unreachableAuthors"], missing);
+
+        let response = get(&app, format!("/repos/{RID}/issues")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.json().await;
+        let listed = body.as_array().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], ISSUE_ID);
+        assert_eq!(listed[0]["unverified"], json!(true));
+        assert_eq!(listed[0].get("unreachableAuthors"), None);
+
+        let response = get(&app, format!("/repos/{RID}/issues/{pruned}")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.json().await,
+            json!({
+                "error": "changes can't be verified",
+                "code": 404,
+                "rid": RID,
+                "unreachableAuthors": missing,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_repos_issue_unreachable_authors_are_capped() {
+        use std::str::FromStr as _;
+
+        use radicle::cob::issue::{Action, TYPENAME};
+        use radicle::cob::ObjectId;
+        use radicle::crypto::{Seed, SigningKey};
+        use radicle::identity::RepoId;
+        use radicle::test::cob::{publish, store_tree_only_entry};
+
+        use crate::api::json::MAX_UNREACHABLE_AUTHORS;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let delegate = SigningKey::from_seed(Seed::new([0xff; 32]));
+        let comment = [Action::Comment {
+            body: "Reply".to_owned(),
+            reply_to: None,
+            embeds: vec![],
+        }];
+        let issue = ObjectId::from_str(ISSUE_ID).unwrap();
+        let strangers = MAX_UNREACHABLE_AUTHORS + 3;
+        {
+            let repo = ctx
+                .profile()
+                .storage
+                .repository(RepoId::from_str(RID).unwrap())
+                .unwrap();
+            // A chain of replies, each by someone else, that is only known
+            // from the delegate's reference.
+            let tip = (0..strangers).fold(*issue, |parent, index| {
+                let stranger = SigningKey::from_seed(Seed::new([index as u8; 32]));
+                store_tree_only_entry(&repo, &stranger, &TYPENAME, vec![parent], &comment, vec![])
+            });
+            publish(&repo, &delegate, &TYPENAME, &issue, tip);
+            ctx.profile()
+                .issues_mut(&repo, &delegate)
+                .unwrap()
+                .refresh(&issue)
+                .unwrap();
+        }
+        let app = super::router(ctx);
+
+        let body = get(&app, format!("/repos/{RID}/issues/{ISSUE_ID}"))
+            .await
+            .json()
+            .await;
+        assert_eq!(
+            body["unreachableAuthors"].as_array().unwrap().len(),
+            MAX_UNREACHABLE_AUTHORS
+        );
+        assert_eq!(body["unreachableAuthorsTotal"], json!(strangers));
+    }
+
+    #[tokio::test]
+    async fn test_repos_patch_unreachable_authors() {
+        use std::str::FromStr as _;
+
+        use radicle::cob::patch::{Action, TYPENAME};
+        use radicle::cob::ObjectId;
+        use radicle::crypto::{Seed, Signer as _, SigningKey};
+        use radicle::identity::{Did, RepoId};
+        use radicle::test::cob::{publish, store_tree_only_entry};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let delegate = SigningKey::from_seed(Seed::new([0xff; 32]));
+        let stranger = SigningKey::from_seed(Seed::new([0xee; 32]));
+        let patch = ObjectId::from_str(PATCH_ID).unwrap();
+        {
+            let repo = ctx
+                .profile()
+                .storage
+                .repository(RepoId::from_str(RID).unwrap())
+                .unwrap();
+            let label = [Action::Label {
+                labels: Default::default(),
+            }];
+            let entry =
+                store_tree_only_entry(&repo, &stranger, &TYPENAME, vec![*patch], &label, vec![]);
+            publish(&repo, &delegate, &TYPENAME, &patch, entry);
+            ctx.profile()
+                .patches_mut(&repo, &delegate)
+                .unwrap()
+                .refresh(&patch)
+                .unwrap();
+        }
+        let app = super::router(ctx);
+
+        let body = get(&app, format!("/repos/{RID}/patches"))
+            .await
+            .json()
+            .await;
+        let listed = body.as_array().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], PATCH_ID);
+        assert_eq!(listed[0]["unverified"], json!(true));
+        assert_eq!(listed[0].get("unreachableAuthors"), None);
+
+        let body = get(&app, format!("/repos/{RID}/patches/{PATCH_ID}"))
+            .await
+            .json()
+            .await;
+        assert_eq!(
+            body["unreachableAuthors"],
+            json!([{ "id": Did::from(stranger.public_key()) }])
+        );
+        assert_eq!(body.get("unreachableAuthorsTotal"), None);
+        assert_eq!(body.get("unverified"), None);
+    }
+
+    #[tokio::test]
+    async fn test_repos_cobs_unavailable_until_cache_is_migrated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let cache = ctx
+            .profile()
+            .home
+            .cobs()
+            .join(radicle::cob::cache::COBS_DB_FILE);
+        sqlite::open(cache)
+            .unwrap()
+            .execute("PRAGMA user_version = 0")
+            .unwrap();
+        let app = super::router(ctx);
+
+        for path in [
+            format!("/repos/{RID}/issues"),
+            format!("/repos/{RID}/issues/{ISSUE_ID}"),
+            format!("/repos/{RID}/patches"),
+            format!("/repos/{RID}/patches/{PATCH_ID}"),
+        ] {
+            let response = get(&app, path).await;
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                response.json().await,
+                json!({
+                    "error": "This seed is being upgraded and can't show issues and patches yet",
+                    "code": 503,
+                })
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn test_repos_patches_root() {
         let tmp = tempfile::tempdir().unwrap();
         let app = super::router(seed(tmp.path()));
@@ -3244,6 +3500,114 @@ mod routes {
 
         let response = get(&app, format!("/repos/{RID_PRIVATE}/remotes")).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Leaves the identity head of `rid` at a revision by a second delegate
+    /// that the seed only knows from the first delegate's reference, so it
+    /// can't verify it. Returns the second delegate.
+    fn unverifiable_identity(
+        ctx: &crate::api::Context,
+        rid: &str,
+        edit: impl FnOnce(&mut radicle::identity::doc::RawDoc),
+    ) -> radicle::identity::Did {
+        use radicle::cob::identity::TYPENAME;
+        use radicle::cob::Title;
+        use radicle::crypto::{Seed, Signer as _, SigningKey};
+        use radicle::identity::{Did, Identity};
+        use radicle::storage::{ReadRepository as _, WriteRepository as _, WriteStorage as _};
+        use radicle::test::cob::{as_tree_only, publish};
+
+        let delegate = SigningKey::from_seed(Seed::new([0xff; 32]));
+        let other = SigningKey::from_seed(Seed::new([0xee; 32]));
+        let did = Did::from(*other.public_key());
+        let repo = ctx
+            .profile()
+            .storage
+            .repository_mut(rid.parse().unwrap())
+            .unwrap();
+        let root = repo.identity_root().unwrap();
+
+        let doc = repo.identity_doc().unwrap().doc;
+        let doc = doc
+            .with_edits(|raw| {
+                raw.delegates.push(did);
+                raw.threshold = 1;
+            })
+            .unwrap();
+        let revision = Identity::load_mut(&repo, &delegate)
+            .unwrap()
+            .update(Title::new("Add delegate").unwrap(), "", &doc)
+            .unwrap();
+        repo.set_identity_head_to(revision).unwrap();
+
+        let doc = doc.with_edits(edit).unwrap();
+        let revision = Identity::load_mut(&repo, &other)
+            .unwrap()
+            .update(Title::new("Edit").unwrap(), "", &doc)
+            .unwrap();
+        let revision = as_tree_only(&repo, &other, revision);
+        publish(&repo, &delegate, &TYPENAME, &root.into(), revision);
+
+        let namespace = format!("refs/namespaces/{}/*", other.public_key());
+        for reference in repo.raw().references_glob(&namespace).unwrap() {
+            reference.unwrap().delete().unwrap();
+        }
+        repo.set_identity_head_to(revision).unwrap();
+
+        did
+    }
+
+    #[tokio::test]
+    async fn test_repos_unverifiable_identity() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        let missing = unverifiable_identity(&ctx, RID, |raw| raw.threshold = 2);
+        let app = super::router(ctx);
+
+        for path in ["", "/issues", "/patches", "/remotes"] {
+            let response = get(&app, format!("/repos/{RID}{path}")).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(
+                response.json().await,
+                json!({
+                    "error": "repository identity can't be verified",
+                    "code": 404,
+                    "rid": RID,
+                    "unreachableAuthors": [{ "id": missing }],
+                })
+            );
+        }
+
+        let listed = get(&app, "/repos?show=all").await.json().await;
+        let listed = listed.as_array().unwrap();
+        assert!(!listed.is_empty());
+        assert!(listed.iter().all(|repo| repo["rid"] != RID));
+    }
+
+    #[tokio::test]
+    async fn test_repos_unverifiable_identity_private() {
+        use radicle::identity::Visibility;
+
+        let not_found = json!({ "error": "Not Found", "code": 404 });
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = seed(tmp.path());
+        // A private repository with a revision that would make it public.
+        unverifiable_identity(&ctx, RID_PRIVATE, |raw| raw.visibility = Visibility::Public);
+        // A repository that was public at first.
+        unverifiable_identity(&ctx, RID, |raw| {
+            raw.visibility = Visibility::Private {
+                allow: Default::default(),
+            }
+        });
+        let app = super::router(ctx);
+
+        for rid in [RID_PRIVATE, RID] {
+            for path in ["", "/issues"] {
+                let response = get(&app, format!("/repos/{rid}{path}")).await;
+                assert_eq!(response.status(), StatusCode::NOT_FOUND);
+                assert_eq!(response.json().await, not_found);
+            }
+        }
     }
 
     #[tokio::test]

@@ -58,6 +58,31 @@ Explorer supports httpd 0.28.0 and newer, set by `minimumSupportedVersion` in
   it as a failed request.
 - Read by: client.
 
+### Changes that can't be verified
+
+- Added: `unreachableAuthors` on an issue, a patch and a release fetched by id,
+  with the people whose changes httpd left out. It lists at most 20 of them, and
+  `unreachableAuthorsTotal` has their number when there are more. Both are
+  optional in the client.
+- Added: `unverified: true` on an item of the issue, patch and release lists
+  with changes left out, and on a release's artifact that a left-out change may
+  redact, in the release and in the release list. Optional in the client.
+- Changed in place: an artifact with `unverified: true` has `locations: []`.
+  Older clients show it as an artifact without a download source.
+- Changed in place: the 404 for an issue, patch or release that is there, but
+  has no changes that can be verified, has `rid`, `unreachableAuthors` and
+  `unreachableAuthorsTotal` in its body next to `error` and `code`. Older
+  clients show it as not found.
+- Changed in place: the `/repos/:rid` endpoints return 404 instead of 500 for a
+  repository whose identity httpd can't verify, when it knows whose data is
+  missing. The body has `rid`, `unreachableAuthors` and
+  `unreachableAuthorsTotal` next to `error` and `code`, and its `error` is
+  `repository identity can't be verified`. Older clients show it as not found.
+- Changed in place: the issue and patch endpoints return 503 while the node's
+  COB cache isn't migrated, and repo responses leave out their counts. Older
+  clients show it as a failed request.
+- Read by: client.
+
 ## 0.31.0
 
 ### API at `/api`

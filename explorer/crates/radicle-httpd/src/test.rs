@@ -34,8 +34,8 @@ pub const HEAD: &str = "e8c676b9e3b42308dc9d218b70faa5408f8e58ca";
 pub const PARENT: &str = "ee8d6a29304623a78ebfa5eeed5af674d0e58f83";
 pub const INITIAL_COMMIT: &str = "f604ce9fd5b7cc77b7609beda45ea8760bee78f7";
 pub const DID: &str = "did:key:z6MknSLrJoTcukLrE435hVNQT4JUhbvWLX4kUzqkEStBU8Vi";
-pub const ISSUE_ID: &str = "ca67d195c0b308b51810dedd93157a20764d5db5";
-pub const PATCH_ID: &str = "b4084412ea3644d7dd7ae075c1cbbd4d702db0ec";
+pub const ISSUE_ID: &str = "ef8ba04130b74b22fb443478aa34adc18ae7e111";
+pub const PATCH_ID: &str = "71f34349dc1a1c1809443c4ef713466f4f83e5bd";
 pub const TIMESTAMP: u64 = 1671125284;
 pub const CONTRIBUTOR_ALIAS: &str = "seed";
 
@@ -71,7 +71,7 @@ pub fn profile(home: &Path, seed: [u8; 32]) -> radicle::Profile {
 
     // Migrate COBs cache.
     let mut cobs = home.cobs_db_mut().unwrap();
-    cobs.migrate(migrate::ignore).unwrap();
+    cobs.migrate(&storage, migrate::ignore).unwrap();
 
     radicle::storage::git::transport::local::register(storage.clone());
     keystore.store(&signer, "radicle", None).unwrap();
@@ -109,7 +109,7 @@ fn seed_with_signer(dir: &Path, profile: radicle::Profile, signer: &SigningKey) 
 
     // add commits to workdir (repo)
     let mut opts = radicle::git::raw::RepositoryInitOptions::new();
-    opts.initial_head(DEFAULT_BRANCH);
+    opts.initial_head(DEFAULT_BRANCH).unwrap();
     let repo = radicle::git::raw::Repository::init_opts(&workdir, &opts).unwrap();
     let tree = radicle::git::write_tree(
         Path::new("README"),
@@ -156,7 +156,7 @@ fn seed_with_signer(dir: &Path, profile: radicle::Profile, signer: &SigningKey) 
 
     // add commits to workdir (repo)
     let mut opts = radicle::git::raw::RepositoryInitOptions::new();
-    opts.initial_head(DEFAULT_BRANCH);
+    opts.initial_head(DEFAULT_BRANCH).unwrap();
     let repo = radicle::git::raw::Repository::init_opts(&workdir, &opts).unwrap();
     let tree =
         radicle::git::write_tree(Path::new("README"), "Hello World!\n".as_bytes(), &repo).unwrap();
@@ -283,7 +283,7 @@ fn seed_with_signer(dir: &Path, profile: radicle::Profile, signer: &SigningKey) 
 
     // add commits to workdir (repo)
     let mut opts = radicle::git::raw::RepositoryInitOptions::new();
-    opts.initial_head(DEFAULT_BRANCH);
+    opts.initial_head(DEFAULT_BRANCH).unwrap();
     let repo = radicle::git::raw::Repository::init_opts(&workdir, &opts).unwrap();
     let tree = radicle::git::write_tree(
         Path::new("README"),
@@ -391,7 +391,7 @@ pub fn seed_multi_peer(dir: &Path) -> Context {
                     }
                 });
                 raw.payload.insert(
-                    PayloadId::canonical_refs(),
+                    PayloadId::canonical_refs().clone(),
                     radicle::identity::doc::Payload::from(crefs_payload),
                 );
             })
@@ -572,7 +572,7 @@ pub fn seed_merge(dir: &Path) -> MergeFixture {
     fs::create_dir_all(&workdir).unwrap();
 
     let mut opts = radicle::git::raw::RepositoryInitOptions::new();
-    opts.initial_head(DEFAULT_BRANCH);
+    opts.initial_head(DEFAULT_BRANCH).unwrap();
     let repo = radicle::git::raw::Repository::init_opts(&workdir, &opts).unwrap();
 
     let sig = |secs: i64| {

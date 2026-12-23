@@ -14,6 +14,28 @@ pub enum Error {
     #[error("entity not found")]
     NotFound,
 
+    /// None of the changes to the object can be verified.
+    #[error("changes can't be verified")]
+    Unverifiable {
+        /// The repository the object is in.
+        rid: radicle::identity::RepoId,
+        /// The authors of the changes, capped.
+        authors: Vec<serde_json::Value>,
+        /// How many authors there are.
+        total: usize,
+    },
+
+    /// The identity of the repository can't be verified.
+    #[error("repository identity can't be verified")]
+    UnverifiableIdentity {
+        /// The repository.
+        rid: radicle::identity::RepoId,
+        /// The people whose data is missing to verify it, capped.
+        authors: Vec<serde_json::Value>,
+        /// How many people there are.
+        total: usize,
+    },
+
     /// Too many requests of a kind are in progress.
     #[error("too many requests in progress, retry later")]
     Busy,
@@ -102,6 +124,10 @@ pub enum Error {
     #[error(transparent)]
     IdentityDoc(#[from] radicle::identity::doc::DocError),
 
+    /// Identity doc lookup error.
+    #[error(transparent)]
+    IdentityDocLookup(radicle::storage::IdentityDocError),
+
     /// Canonical refs error.
     #[error(transparent)]
     CanonicalRefs(#[from] radicle::identity::doc::CanonicalRefsError),
@@ -119,6 +145,48 @@ pub enum Error {
     Node(#[from] radicle::node::Error),
 }
 
+impl From<radicle::storage::IdentityDocError> for Error {
+    fn from(err: radicle::storage::IdentityDocError) -> Self {
+        match err {
+            radicle::storage::IdentityDocError::Repository(err) => Self::Repository(*err),
+            radicle::storage::IdentityDocError::Doc(err) => Self::IdentityDoc(err),
+            err => Self::IdentityDocLookup(err),
+        }
+    }
+}
+
+impl Error {
+    /// Whether the node's COB cache has yet to be migrated to the version this
+    /// httpd reads.
+    fn is_cob_cache_out_of_date(&self) -> bool {
+        use radicle::cob::cache::Error::OutOfDate;
+
+        matches!(
+            self,
+            Self::CobCache(OutOfDate)
+                | Self::Profile(radicle::profile::Error::CobsCache(OutOfDate))
+        )
+    }
+
+    /// The error for an object that can't be shown: not found, unless it is
+    /// there but none of the changes by `unreachable` authors can be verified.
+    pub fn missing(
+        rid: radicle::identity::RepoId,
+        unreachable: &std::collections::BTreeSet<radicle::crypto::PublicKey>,
+        aliases: &impl radicle::node::AliasStore,
+    ) -> Self {
+        if unreachable.is_empty() {
+            Self::NotFound
+        } else {
+            Self::Unverifiable {
+                rid,
+                authors: crate::api::json::unreachable_authors(unreachable, aliases),
+                total: unreachable.len(),
+            }
+        }
+    }
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let message = self.to_string();
@@ -133,7 +201,41 @@ impl IntoResponse for Error {
         };
         let (status, msg) = match self {
             Error::NotFound => (StatusCode::NOT_FOUND, None),
+            Error::Unverifiable {
+                rid,
+                authors,
+                total,
+            }
+            | Error::UnverifiableIdentity {
+                rid,
+                authors,
+                total,
+            } => {
+                let mut body = json!({
+                    "error": message,
+                    "code": StatusCode::NOT_FOUND.as_u16(),
+                    "rid": rid.to_string(),
+                });
+                crate::api::json::add_unreachable_authors(&mut body, authors, total);
+
+                return (StatusCode::NOT_FOUND, Json(body)).into_response();
+            }
             Error::Busy => (StatusCode::SERVICE_UNAVAILABLE, Some(message)),
+            // Not a fault of this request: it clears once the operator
+            // upgrades and restarts `radicle-node`, which migrates the cache.
+            ref err if err.is_cob_cache_out_of_date() => {
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| {
+                    tracing::warn!("COB cache is out of date, restart radicle-node to migrate it");
+                });
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Some(
+                        "This seed is being upgraded and can't show issues and patches yet"
+                            .to_owned(),
+                    ),
+                )
+            }
             Error::JobIndex(_) if busy => {
                 tracing::debug!("Error: {message}");
                 (StatusCode::SERVICE_UNAVAILABLE, None)
@@ -191,6 +293,17 @@ mod tests {
     fn not_found_maps_to_404() {
         let response = Error::NotFound.into_response();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn out_of_date_cob_cache_maps_to_503() {
+        let err = Error::Profile(radicle::profile::Error::CobsCache(
+            radicle::cob::cache::Error::OutOfDate,
+        ));
+        assert_eq!(
+            err.into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[test]

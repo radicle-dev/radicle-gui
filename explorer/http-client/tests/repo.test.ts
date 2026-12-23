@@ -98,7 +98,7 @@ describe("repo", () => {
   test("#getIssueById(rid, issueId)", async () => {
     await api.repo.getIssueById(
       cobRid,
-      "d481fe6e562dd78129589d4738f171a8380fcb19",
+      "a1fc06d9f93025e08fb6a8338ba34814e9e11f7b",
     );
   });
 
@@ -113,7 +113,7 @@ describe("repo", () => {
   test("#getPatchByOid(rid, patchId)", async () => {
     await api.repo.getPatchById(
       cobRid,
-      "59a0821edc73630bce540596cffc7854da557365",
+      "aba706674cd0c94087fa8d4de2cde2b8336a941d",
     );
   });
 

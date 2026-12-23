@@ -61,7 +61,7 @@ async fn delegates_repos_handler(
         let infos = repos
             .into_iter()
             .filter_map(|id| {
-                let Ok((repo, doc)) = ctx.repo(id.rid) else {
+                let Ok((repo, doc)) = ctx.listed_repo(id.rid) else {
                     return None;
                 };
                 let Ok(repo_info) = ctx.repo_info(&repo, doc) else {

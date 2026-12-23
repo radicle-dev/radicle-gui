@@ -33,6 +33,10 @@ pub enum GitError {
     #[error("repository: {0}")]
     Repository(#[from] radicle::storage::RepositoryError),
 
+    /// Identity document error.
+    #[error("identity: {0}")]
+    Identity(radicle::storage::IdentityDocError),
+
     /// Git backend error.
     #[error("git-http-backend: exited with code {0}")]
     BackendExited(ExitStatus),
@@ -48,6 +52,15 @@ pub enum GitError {
     /// HeaderValue error.
     #[error(transparent)]
     InvalidHeaderValue(#[from] axum::http::header::InvalidHeaderValue),
+}
+
+impl From<radicle::storage::IdentityDocError> for GitError {
+    fn from(err: radicle::storage::IdentityDocError) -> Self {
+        match err {
+            radicle::storage::IdentityDocError::Repository(err) => Self::Repository(*err),
+            err => Self::Identity(err),
+        }
+    }
 }
 
 impl GitError {
@@ -98,6 +111,14 @@ pub enum RawError {
     #[error(transparent)]
     Repository(#[from] radicle::storage::RepositoryError),
 
+    /// Identity document error.
+    #[error(transparent)]
+    Identity(radicle::storage::IdentityDocError),
+
+    /// The repository has no project payload.
+    #[error("repository has no project payload")]
+    MissingProject,
+
     /// Http Headers error.
     #[error(transparent)]
     Headers(#[from] http::header::InvalidHeaderValue),
@@ -113,6 +134,15 @@ pub enum RawError {
     /// Bad request.
     #[error("bad request")]
     BadRequest,
+}
+
+impl From<radicle::storage::IdentityDocError> for RawError {
+    fn from(err: radicle::storage::IdentityDocError) -> Self {
+        match err {
+            radicle::storage::IdentityDocError::Repository(err) => Self::Repository(*err),
+            err => Self::Identity(err),
+        }
+    }
 }
 
 impl RawError {

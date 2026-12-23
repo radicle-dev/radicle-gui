@@ -71,12 +71,12 @@ test("copy to clipboard", async ({ page, browserName, context }) => {
   // After switching the patch or issue listing the `<Id>` components should return new COB ids.
   {
     await page.goto(`${cobUrl}/patches`);
-    await page.getByRole("button", { name: "59a0821", exact: true }).click();
-    await expectClipboard("59a0821edc73630bce540596cffc7854da557365");
+    await page.getByRole("button", { name: "aba7066", exact: true }).click();
+    await expectClipboard("aba706674cd0c94087fa8d4de2cde2b8336a941d");
 
     await page.getByRole("link", { name: "Draft" }).click();
-    await page.getByRole("button", { name: "783d33c", exact: true }).click();
-    await expectClipboard("783d33c5b14e13234d4d7affa98bd0b52d1b1ea3");
+    await page.getByRole("button", { name: "8df7c9c", exact: true }).click();
+    await expectClipboard("8df7c9c439db665227ca434875468a6215a8bd38");
   }
 
   // Markdown code block copy.

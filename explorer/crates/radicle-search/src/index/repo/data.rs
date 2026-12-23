@@ -2,7 +2,7 @@ use std::fmt;
 
 use radicle::{
     git,
-    identity::doc,
+    identity::doc::{self, GetPayload as _},
     prelude::{Doc, RepoId},
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -104,9 +104,13 @@ impl Document {
         }
 
         let project = match doc.project() {
-            Ok(p) => p,
-            Err(e) => {
+            Some(Ok(p)) => p,
+            Some(Err(e)) => {
                 tracing::debug!("{rid}: no project payload ({e})");
+                return None;
+            }
+            None => {
+                tracing::debug!("{rid}: no project payload");
                 return None;
             }
         };
