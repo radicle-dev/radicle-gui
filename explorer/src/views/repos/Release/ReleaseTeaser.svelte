@@ -9,6 +9,7 @@
   import InlineTitle from "@app/views/repos/components/InlineTitle.svelte";
   import Link from "@app/components/Link.svelte";
   import NodeId from "@app/components/NodeId.svelte";
+  import UnverifiedIndicator from "@app/views/repos/Cob/UnverifiedIndicator.svelte";
 
   export let baseUrl: BaseUrl;
   export let delegateIds: Set<string>;
@@ -88,6 +89,11 @@
         </Link>
       </span>
       <div class="right">
+        <UnverifiedIndicator
+          unverified={release.unverified}
+          downloadsDisabled={release.artifacts.some(
+            artifact => artifact.unverified,
+          )} />
         <span class="counter" title="Artifacts">
           <Icon name="attach" />
           {release.artifacts.length}

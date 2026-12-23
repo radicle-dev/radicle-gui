@@ -105,6 +105,16 @@ export function hasMorePages(
   return total === undefined ? loaded === pages * perPage : loaded < total;
 }
 
+export function capList<T>(
+  items: T[],
+  limit: number,
+  total: number = items.length,
+): { shown: T[]; more: number } {
+  const shown = items.slice(0, limit);
+
+  return { shown, more: Math.max(total, items.length) - shown.length };
+}
+
 // A repo only has a name if it carries a project payload. Fall back to the RID,
 // which every repo has.
 export function repoName(repo: Repo): string {

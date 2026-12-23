@@ -1,4 +1,4 @@
-import type { BaseUrl } from "@http-client";
+import type { Author, BaseUrl } from "@http-client";
 import type {
   ResponseError,
   ResponseParseError,
@@ -41,8 +41,21 @@ interface BootingRoute {
 
 export interface NotFoundRoute {
   resource: "notFound";
-  params: { title: string; description?: string; baseUrl?: BaseUrl };
+  params: {
+    title: string;
+    description?: string;
+    baseUrl?: BaseUrl;
+    missing?: MissingChanges;
+  };
 }
+
+export type CobKind = "issue" | "patch" | "release";
+
+export type MissingChanges = {
+  rid: string;
+  authors: Author[];
+  total?: number;
+} & ({ kind: CobKind; id: string } | { kind: "repository" });
 
 export type ErrorParam = Error | ResponseParseError | ResponseError | undefined;
 

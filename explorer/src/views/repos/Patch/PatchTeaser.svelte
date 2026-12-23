@@ -12,6 +12,7 @@
   import InlineTitle from "@app/views/repos/components/InlineTitle.svelte";
   import Link from "@app/components/Link.svelte";
   import NodeId from "@app/components/NodeId.svelte";
+  import UnverifiedIndicator from "@app/views/repos/Cob/UnverifiedIndicator.svelte";
 
   export let repoId: string;
   export let baseUrl: BaseUrl;
@@ -127,6 +128,7 @@
       {/if}
       <div class="right">
         <div class="diff-comment">
+          <UnverifiedIndicator unverified={patch.unverified} />
           {#if commentCount > 0}
             <CommentCounter {commentCount} />
           {/if}

@@ -23,6 +23,7 @@
   import Separator from "./Separator.svelte";
   import Share from "@app/views/repos/Share.svelte";
   import ThreadComponent from "@app/components/Thread.svelte";
+  import UnverifiedBanner from "@app/views/repos/Cob/UnverifiedBanner.svelte";
 
   export let baseUrl: BaseUrl;
   export let issue: Issue;
@@ -155,6 +156,13 @@
 
   <div class="issue">
     <div class="main">
+      <UnverifiedBanner
+        {baseUrl}
+        kind="issue"
+        rid={repo.rid}
+        id={issue.id}
+        authors={issue.unreachableAuthors}
+        total={issue.unreachableAuthorsTotal} />
       <CobHeader>
         <svelte:fragment slot="title">
           <div style="display: flex; gap: 1rem; width: 100%;">

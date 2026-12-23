@@ -25,6 +25,9 @@ export const artifactSchema = z.object({
   attestations: z.array(authorSchema),
   redactions: z.array(redactionSchema),
   metadata: z.record(z.string(), z.unknown()),
+  // True when a change the node left out of the release may redact the
+  // artifact. Its `locations` are empty then.
+  unverified: z.boolean().optional(),
 });
 
 export type Artifact = z.infer<typeof artifactSchema>;
@@ -41,6 +44,10 @@ export const releaseSchema = z.object({
   createdAt: z.number(),
   creator: authorSchema,
   artifacts: z.array(artifactSchema),
+  unreachableAuthors: z.array(authorSchema).optional(),
+  unreachableAuthorsTotal: z.number().optional(),
+  // True on a listed release with changes the node left out.
+  unverified: z.boolean().optional(),
 });
 
 export type Release = z.infer<typeof releaseSchema>;

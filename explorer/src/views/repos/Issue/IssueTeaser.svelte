@@ -10,6 +10,7 @@
   import InlineTitle from "@app/views/repos/components/InlineTitle.svelte";
   import Link from "@app/components/Link.svelte";
   import NodeId from "@app/components/NodeId.svelte";
+  import UnverifiedIndicator from "../Cob/UnverifiedIndicator.svelte";
 
   export let baseUrl: BaseUrl;
   export let issue: Issue;
@@ -56,6 +57,7 @@
     margin-left: auto;
     min-height: 1.5rem;
     align-items: center;
+    gap: 0.5rem;
   }
   .state {
     justify-self: center;
@@ -108,6 +110,7 @@
         </span>
       {/if}
       <div class="right">
+        <UnverifiedIndicator unverified={issue.unverified} />
         {#if commentCount > 0}
           <CommentCounter {commentCount} />
         {/if}

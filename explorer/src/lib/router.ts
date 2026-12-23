@@ -299,7 +299,10 @@ function setTitle(loadedRoute: LoadedRoute) {
   } else if (loadedRoute.resource === "users") {
     title.push(...userTitle(loadedRoute));
   } else if (loadedRoute.resource === "notFound") {
-    title.push("Page not found");
+    // An object that is there but can't be shown is not a missing page.
+    title.push(
+      loadedRoute.params.missing ? loadedRoute.params.title : "Page not found",
+    );
     title.push("Radicle");
   } else if (
     loadedRoute.resource === "repo.source" ||

@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Artifact } from "@http-client";
 
+  import { redactedByTrusted } from "@app/lib/releases";
+
   import Button from "@app/components/Button.svelte";
   import Command from "@app/components/Command.svelte";
   import DelegateBadge from "./DelegateBadge.svelte";
@@ -30,6 +32,7 @@
   $: linksByOthers = webLocations.some(l => !delegateIds.has(l.user.id));
   // Any location at all can be fetched with the CLI, web locations included.
   $: downloadable = artifact.locations.length > 0;
+  $: redacted = redactedByTrusted(artifact, delegateIds);
   $: command = `rad artifact -r ${rid} download --cid ${artifact.cid}`;
 
   let activeTab: "cli" | "browser" = "cli";
@@ -87,10 +90,14 @@
     let:toggle
     on:click={toggle}
     variant="gray"
-    disabled={!downloadable}
-    title={downloadable
-      ? undefined
-      : "No download source is currently available for this artifact"}>
+    disabled={!downloadable || redacted || artifact.unverified}
+    title={artifact.unverified
+      ? "A change to this release that can't be verified may redact this artifact"
+      : redacted
+        ? "This artifact was redacted"
+        : downloadable
+          ? undefined
+          : "No download source is currently available for this artifact"}>
     <Icon name="download" />
     Download
   </Button>

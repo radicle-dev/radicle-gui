@@ -1,13 +1,16 @@
 <script lang="ts">
   import type { BaseUrl } from "@http-client";
+  import type { NotFoundRoute } from "@app/lib/router/definitions";
 
   import Layout from "@app/App/Layout.svelte";
   import IconLarge from "@app/components/IconLarge.svelte";
+  import MissingAuthors from "@app/views/repos/Cob/MissingAuthors.svelte";
   import SeedPicker from "@app/views/explore/SeedPicker.svelte";
 
   export let title: string;
   export let description: string | undefined = undefined;
   export let baseUrl: BaseUrl | undefined = undefined;
+  export let missing: NotFoundRoute["params"]["missing"] = undefined;
 </script>
 
 <style>
@@ -24,6 +27,10 @@
     align-items: center;
     gap: 0.5rem;
     white-space: nowrap;
+  }
+  .missing {
+    width: min(100%, 36rem);
+    padding: 0 1rem;
   }
 </style>
 
@@ -47,6 +54,11 @@
         {#each description.split("\n") as line}
           <div>{line}</div>
         {/each}
+      </div>
+    {/if}
+    {#if baseUrl && missing}
+      <div class="missing">
+        <MissingAuthors {baseUrl} {...missing} />
       </div>
     {/if}
   </div>

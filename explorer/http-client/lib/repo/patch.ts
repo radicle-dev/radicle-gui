@@ -4,6 +4,7 @@ import { commentSchema } from "./comment.js";
 
 import {
   array,
+  boolean,
   literal,
   number,
   optional,
@@ -101,6 +102,9 @@ export const patchSchema = object({
   merges: array(mergeSchema),
   assignees: array(authorSchema),
   revisions: array(revisionSchema),
+  unreachableAuthors: array(authorSchema).optional(),
+  unreachableAuthorsTotal: number().optional(),
+  unverified: boolean().optional(),
 });
 
 export type Patch = z.infer<typeof patchSchema>;

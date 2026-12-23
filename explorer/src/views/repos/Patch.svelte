@@ -99,6 +99,7 @@
   import RevisionSelector from "@app/views/repos/Patch/RevisionSelector.svelte";
   import Separator from "./Separator.svelte";
   import Share from "@app/views/repos/Share.svelte";
+  import UnverifiedBanner from "@app/views/repos/Cob/UnverifiedBanner.svelte";
 
   export let baseUrl: BaseUrl;
   export let patch: Patch;
@@ -370,6 +371,13 @@
   </svelte:fragment>
   <div class="patch">
     <div class="main">
+      <UnverifiedBanner
+        {baseUrl}
+        kind="patch"
+        rid={repo.rid}
+        id={patch.id}
+        authors={patch.unreachableAuthors}
+        total={patch.unreachableAuthorsTotal} />
       <CobHeader>
         <svelte:fragment slot="title">
           {#if patch.title}

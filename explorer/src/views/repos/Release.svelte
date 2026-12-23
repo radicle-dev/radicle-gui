@@ -30,6 +30,7 @@
   import Separator from "./Separator.svelte";
   import Share from "./Share.svelte";
   import UntrustedWarning from "./Release/UntrustedWarning.svelte";
+  import UnverifiedBanner from "@app/views/repos/Cob/UnverifiedBanner.svelte";
 
   export let baseUrl: BaseUrl;
   export let release: Release;
@@ -387,6 +388,13 @@
 
   <div class="release">
     <div class="main">
+      <UnverifiedBanner
+        {baseUrl}
+        kind="release"
+        rid={repo.rid}
+        id={release.id}
+        authors={release.unreachableAuthors}
+        total={release.unreachableAuthorsTotal} />
       <CobHeader>
         <svelte:fragment slot="title">
           <div class="title">
@@ -609,7 +617,7 @@
               </div>
             {/if}
 
-            {#if locationCount > 0}
+            {#if locationCount > 0 && !artifact.unverified}
               <hr class="divider" />
               <details class="accordion" open={cliOnly}>
                 <summary>
