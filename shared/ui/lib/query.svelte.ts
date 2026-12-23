@@ -63,12 +63,11 @@ function invalidateOnSettle(client: QueryClient, query: CachedQuery): void {
   pending.add(query);
 }
 
-// Invalidates like `client.invalidateQueries`, and also handles the fetches in
-// flight that it wouldn't restart: those nothing observes yet, such as a route
-// loader's, and first fetches. Their result, read before the change, would
-// otherwise count as fresh, so they are invalidated once they settle. They
-// aren't restarted, so that a stream of updates can't keep a slow fetch from
-// ever finishing.
+// Invalidates like `client.invalidateQueries`, but never restarts a fetch in
+// flight: its result, read before the change, is invalidated once it settles
+// instead. A stream of updates then can't keep a slow fetch from ever
+// finishing, and a backend that can't cancel work doesn't run the same fetch
+// several times at once.
 export async function invalidate(
   client: QueryClient,
   filters: InvalidateQueryFilters<Key> = {},
@@ -76,11 +75,9 @@ export async function invalidate(
   for (const query of client
     .getQueryCache()
     .findAll({ ...filters, fetchStatus: "fetching" })) {
-    if (!query.isActive() || query.state.data === undefined) {
-      invalidateOnSettle(client, query);
-    }
+    invalidateOnSettle(client, query);
   }
-  await client.invalidateQueries(filters);
+  await client.invalidateQueries(filters, { cancelRefetch: false });
 }
 
 export interface Query<T> {

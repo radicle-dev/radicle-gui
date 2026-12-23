@@ -27,9 +27,10 @@ describe("invoke", () => {
       vi.fn().mockResolvedValue(new Response("null", { status: 200 })),
     );
     await invoke("edit_issue", { rid, cobId: id });
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: keys.issue(rid, id),
-    });
+    expect(invalidateQueries).toHaveBeenCalledWith(
+      { queryKey: keys.issue(rid, id) },
+      { cancelRefetch: false },
+    );
   });
 
   // A command can fail after writing part of a change.
@@ -38,9 +39,10 @@ describe("invoke", () => {
     await expect(invoke("edit_issue", { rid, cobId: id })).rejects.toThrow(
       "down",
     );
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: keys.issue(rid, id),
-    });
+    expect(invalidateQueries).toHaveBeenCalledWith(
+      { queryKey: keys.issue(rid, id) },
+      { cancelRefetch: false },
+    );
   });
 
   test("a read refetches nothing", async () => {
