@@ -1,3 +1,33 @@
+### Unreleased
+
+**Breaking changes**
+
+- Requires Radicle 1.11 or later
+- People assigned to an issue before Radicle 1.11 need to be assigned again to
+  move its card on a board
+
+**Features**
+
+- Issues, patches, boards and releases now show when some of their changes can't
+  be verified, and offer to fetch from or follow the people whose references are
+  missing
+- References your node still knows about are restored in the background
+- Repositories that can't be loaded are now listed under "Can't load", with
+  options to fetch what's missing or to delete and fetch them again
+- Artifact downloads wait until changes by the artifact's author and the
+  delegates can be verified
+- An outdated COB cache now shows how to migrate it at startup, and Desktop
+  continues on its own once it's migrated
+
+**Bug fixes**
+
+- Repositories that can't be loaded no longer stay under Fetching
+- Fetches that are still running are no longer started again
+
+**Shout-out to our contributors 🙏✨**
+
+- [2color](https://radicle.network/nodes/iris.radicle.network/users/did:key:z6MktwkohCx8aHZ1QCjVZUiLmX92oPZFxRiFZkbq32Tk5Tkm)
+
 ### 0.20.0
 
 **Features**
