@@ -15,7 +15,11 @@ Breaking changes to the httpd API that are between expand and contract.
 ## Support
 
 Explorer supports httpd 0.28.0 and newer, set by `minimumSupportedVersion` in
-`http-client/lib/compat.ts`. No target dates are set yet.
+`http-client/lib/compat.ts`.
+
+| Major       | Replaced by | Target date to drop |
+| ----------- | ----------- | ------------------- |
+| 0.28 – 0.31 | 0.32        | 2027-03-24          |
 
 ## Removals
 
@@ -31,6 +35,8 @@ Explorer supports httpd 0.28.0 and newer, set by `minimumSupportedVersion` in
 | A major release           | Server | Release scope   | `allAuthors` in `crates/radicle-httpd/src/api/query.rs`                                                                                                |
 
 ## Unreleased
+
+## 0.32.0
 
 ### Bounded diffs
 

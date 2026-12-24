@@ -2,92 +2,103 @@
 
 ## Unreleased
 
+## radicle-httpd + radicle-search 0.32.0
+
+This release moves to Radicle 1.11.0, which leaves out changes it can't verify.
+Read the operator notes before you upgrade a seed.
+
+### Operator notes
+
+- **Git 2.47 or later**: Radicle 1.11's `radicle-node` won't start with older
+  Git. Check `git --version` before you upgrade
+- **Upgrade httpd with the node**: `radicle-node` 1.11 migrates the COB cache to
+  version 4 when it starts, and httpd now reads only that version. Stop both,
+  upgrade both, then start the node before httpd. An older httpd serves issues
+  and patches from a migrated cache without leaving out changes it can't verify.
+  Until the node migrates the cache, httpd returns 503 from the issue and patch
+  endpoints, leaves their counts out of repo responses, and logs a warning
+- **systemd `KillMode`**: Git processes now run in their own process group, so
+  that a signal to httpd's group doesn't kill them mid-response. Set
+  `KillMode=mixed`, as the example unit does, or `KillMode=process`; under the
+  default `control-group`, systemd signals git directly
+- **Graceful shutdown**: On SIGTERM or SIGINT, httpd refuses new connections and
+  lets in-flight requests finish, so a restart can take up to the supervisor's
+  stop timeout, e.g., systemd's `TimeoutStopSec`. A second signal exits at once
+- **New files**: httpd keeps a job index in `jobs.db` in the COBs directory;
+  deleting it rebuilds it. With the `artifacts` feature, httpd also updates the
+  artifact cache in the background
+- **Reserved alias**: `--alias routing` is refused, since `/routing` serves FISL
+  lookups
+- **Exit code**: `--listen unix:` without a path exits 1, not 0
+
+### API changes
+
+[docs/api-changes.md](docs/api-changes.md) says how older clients handle each.
+
+- **Bounded diffs**: The commit and diff endpoints don't diff a file with a side
+  over 1 MiB or 50,000 lines, and stop diffing once a response holds 32 MiB of
+  blobs or 50,000 hunk lines. Such files come back as `{"type": "binary"}` with
+  `"tooLarge": true`. Files past the first 3,000 are left out. The diff then has
+  `"truncated": true`, and stats from `git diff --numstat`, which still counts
+  every file. Above 1 MiB per file or 32 MiB in total, rename and copy detection
+  matches only identical files. `git diff --numstat`, also behind
+  `/diff/:base/:oid/stats`, counts files over 1 MiB as binary
+- **Bounded inlined blobs**: The commit and diff endpoints inline both sides of
+  a changed file in `files` only if each blob is at most 512 KiB and the
+  response stays within 8 MiB of inlined blobs
+- **503 with `Retry-After`**: At most 4 requests compute diffs at once, and at
+  most 8 look up jobs. Others wait up to 10 seconds for diffs, or for the job
+  index, then get a 503 with `Retry-After`. The issue and patch endpoints also
+  return 503 until the COB cache is migrated; see the operator notes
+- **Artifacts that a left-out change may redact**: An artifact in a release or
+  the release list has `unverified: true` and `locations: []` when a left-out
+  change from its author or a delegate redacts it. A left-out change that httpd
+  can't decode counts as redacting every artifact its author may withdraw. If
+  httpd can't load such a change, or list the refs, every artifact of the
+  release counts as redacted
+- **404 bodies**: An issue, patch or release with no change httpd can verify
+  returns 404 with `rid`, `unreachableAuthors` and, when capped,
+  `unreachableAuthorsTotal`. So does every `/repos/:rid` endpoint, instead of
+  500, when httpd can't verify the repository's identity. A repository whose
+  first or latest identity document is private returns a plain 404, and
+  repository lists still leave these repositories out
+
 ### radicle-httpd
 
-- **404 for missing repos and objects**: Raw, git and API routes return 404
-  instead of 500 for repos the node doesn't have, missing commits, blobs and
-  paths, and paths of the wrong type
-- **Graceful shutdown**: On SIGTERM or SIGINT, httpd stops accepting connections
-  and lets in-flight requests finish. A second signal exits at once. The
-  supervisor's stop timeout, e.g., systemd's `TimeoutStopSec`, bounds the drain.
-  New connections are refused during the drain, so a restart can take that long
-- **Git processes in their own process group**: A Ctrl-C or SIGTERM sent to
-  httpd's process group no longer kills streaming git processes before the drain
-  ends. A systemd unit needs `KillMode=mixed` or `KillMode=process`: under the
-  default `control-group`, systemd signals git directly. The example unit uses
-  `KillMode=mixed`. A git process is now killed when its response is dropped,
-  e.g., when the client disconnects
-- **Errors for interrupted git responses**: An archive download cut short by a
-  killed or failed `git archive`, or a clone whose `git http-backend` is killed,
-  now ends in a transfer error instead of a complete-looking 200
-- **Exit code for a pathless Unix socket**: `--listen unix:` now exits 1 instead
-  of 0
-- **Bounded inlined blobs**: The commit and diff endpoints inline a changed
-  file's content in `files` only if each blob is at most 512 KiB and the
-  response's inlined blobs stay within 8 MiB. Both sides of a file are inlined,
-  or neither. The explorer shows files without inlined content without syntax
-  highlighting or image previews
-- **Bounded diffs**: The commit and diff endpoints no longer diff a file with a
-  side over 1 MiB or 50,000 lines, and stop diffing files once a response holds
-  32 MiB of blobs or 50,000 hunk lines. These files come back as
-  `{"type": "binary"}` with `"tooLarge": true`. Files after the first 3,000 are
-  left out. The diff then gets `"truncated": true`, and its stats come from
-  `git diff --numstat`, so they still count every file. Rename and copy
-  detection only matches identical files when the changed files exceed 1 MiB
-  each or 32 MiB in total. `git diff --numstat`, here and in
-  `/diff/:base/:oid/stats`, treats files over 1 MiB as binary
-- **Concurrent diff limit**: At most 4 commit, diff and diff stats requests
-  compute diffs at the same time. Others wait up to 10 seconds, then get a 503
-  with `Retry-After`
-- **Job index**: The jobs endpoint finds the jobs of a commit through an index
-  that httpd keeps in `jobs.db` in the COBs directory of the profile, instead of
-  evaluating every job of the repository. One request at a time fills the index
-  of a repository while the others wait, and at most 8 lookups run at once. A
-  request that waits too long for either gets a 503 with `Retry-After`. When the
-  index can't be used, e.g., when it is corrupt, httpd logs a warning and reads
-  the root of every job instead; deleting `jobs.db` rebuilds it
-- **Changes that can't be verified**: Issue, patch and release responses add
-  `unreachableAuthors`, the people whose copy of the object the node doesn't
-  have. Their changes, and any made after them, are left out of the response.
-  The field lists at most 20 people, and `unreachableAuthorsTotal` has their
-  number when there are more. An issue, patch or release with nothing left to
-  show still returns 404, with `rid` and `unreachableAuthors` in the body. In
-  the issue, patch and release lists, an item with changes left out has
-  `unverified: true` instead of the people, and explorer marks it with a warning
-  icon. Explorer shows a banner on the pages of these objects
-- **Repositories whose identity can't be verified**: When the node lacks the
-  data to verify a repository's identity, every `/repos/:rid` endpoint returns
-  404 with `rid` and `unreachableAuthors`, the people whose copy of the identity
-  is missing, instead of 500. Explorer shows them, and how to see the repository
-  with the `rad` CLI. A repository whose first identity document is private, or
-  whose latest one is, still returns a plain 404. Repository lists leave these
-  repositories out, as before
-- **Artifacts that a left-out change may redact**: In a release and in the
-  release list, an artifact has `unverified: true` and no `locations` when a
-  change that was left out redacts it and comes from the artifact's author or a
-  delegate. A change that was left out and whose actions httpd can't read counts
-  as redacting every artifact its author may withdraw. When httpd can't load
-  such a change, or can't list the references, this applies to every artifact of
-  the release. Explorer disables the download of such an artifact. It now also
-  disables the download of an artifact that its author or a delegate redacted,
-  which "Show redacted" used to leave enabled
-- **Release by id reads from storage**: `GET /repos/:rid/releases/:id` now
-  evaluates the release from storage on every request instead of reading the
-  release cache, which doesn't record the changes that were left out. The
-  release list still reads the cache, and checks the changes of the releases on
-  the page against storage. The cache is rebuilt on first read, so release lists
-  drop changes that were read before the upgrade
-- **COB cache version**: httpd now reads version 4 of the COB cache, which
-  `radicle-node` 1.11 migrates when it starts. Upgrade httpd together with the
-  node: stop both, upgrade both, start the node, then httpd. An older httpd
-  against a migrated cache serves issues and patches without the checks above.
-  This httpd against a cache that isn't migrated returns 503 from the issue and
-  patch endpoints and leaves their counts out of repo responses
-- **Git 2.47 or later**: Radicle 1.11's `radicle-node` doesn't start with an
-  older Git. Check `git --version` on the seed before you upgrade
+- **FISL lookups**: With the `artifacts` feature, httpd answers
+  [FISL](https://dasl.ing/fisl.md) lookups at `/routing/locations/{cid}/json`
+  and `/jsonl` for public repositories, from the artifact cache. Node events and
+  an hourly sweep keep the cache fresh. Lookups return 503 with `Retry-After`
+  until the first sweep ends. Locations aren't filtered by redactions yet.
+  `/info` reports `httpd.fisl`
+- **Changes that can't be verified**: Issue, patch and release responses list in
+  `unreachableAuthors` the people whose copy of the object the node lacks. Their
+  changes, and those built on them, are left out. The field lists at most 20
+  people; `unreachableAuthorsTotal` counts them all. In lists, such an item has
+  `unverified: true` instead
+- **Release by id reads storage**: `GET /repos/:rid/releases/:id` evaluates the
+  release from storage, since the release cache doesn't record left-out changes.
+  The release list still reads the cache but checks each release on the page
+  against storage. The release cache is rebuilt on first read
+- **Job index**: The jobs endpoint finds a commit's jobs through an index
+  instead of evaluating every job. If the index is unusable, e.g., corrupt,
+  httpd logs a warning and reads every job's root
+- **404 for missing repos and objects**: Raw, git and API routes return 404, not
+  500, for unknown repos, missing commits, blobs and paths, and paths of the
+  wrong type
+- **Interrupted git responses**: A cut-short `git archive` or `git http-backend`
+  ends the response with a transfer error instead of a complete-looking 200.
+  httpd kills a git process when its response is dropped, e.g., when the client
+  disconnects
+- **Dependency logs**: Log records from dependencies such as radicle-artifact
+  now reach httpd's log
 - Updated `radicle` to 0.26.0 (Radicle 1.11.0), `radicle-artifact` to 0.25.0 and
-  `radicle-job` to 0.8.0. `radicle-job` 0.8.0 isn't published yet, so it comes
-  from a pinned commit through `[patch.crates-io]` in `Cargo.toml` until it is
+  `radicle-job` to 0.8.0, which comes from a pinned commit through
+  `[patch.crates-io]` until it's on crates.io
+
+### radicle-search
+
+- Updated `radicle` to 0.26.0 (Radicle 1.11.0)
 
 ## radicle-httpd + radicle-search 0.31.0
 
